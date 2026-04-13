@@ -1,0 +1,8 @@
+# TFT Bot V3 — Dependencies
+opencv-python==4.8.1.78
+numpy==1.26.2
+mss==9.0.1
+keyboard==0.13.5
+requests>=2.31.0
+Pillow>=10.0.0
+# NOTE: pyautogui REMOVED — replaced by ctypes SendInput for anti-detection

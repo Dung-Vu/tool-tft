@@ -1,0 +1,3 @@
+Champion template images go here.
+Each file should be named {ChampionName}.png (e.g., Poppy.png, Jinx.png)
+Use capture_champions.py to create them automatically.

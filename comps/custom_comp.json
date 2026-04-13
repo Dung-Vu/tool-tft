@@ -1,0 +1,33 @@
+{
+    "name": "Custom Comp",
+    "description": "Đội hình tuỳ chỉnh — thay đổi danh sách tướng bên dưới theo ý bạn!",
+    "champions": [
+        "Poppy",
+        "Ziggs",
+        "Lulu",
+        "Tristana",
+        "Vex",
+        "Jinx",
+        "Kog'Maw",
+        "Heimerdinger"
+    ],
+    "carry": "Jinx",
+    "board_positions": {
+        "Poppy":     [0, 3],
+        "Ziggs":     [3, 1],
+        "Lulu":      [3, 5],
+        "Tristana":  [3, 3],
+        "Vex":       [0, 2],
+        "Jinx":      [3, 4],
+        "Kog'Maw":   [3, 2],
+        "Heimerdinger": [3, 0]
+    },
+    "level_targets": {
+        "stage_2": 4,
+        "stage_3": 6,
+        "stage_4": 7,
+        "stage_5": 8
+    },
+    "reroll_at_level": 0,
+    "notes": "Edit this file to match your desired comp. Champion names must match the template image filenames in assets/champions/"
+}
