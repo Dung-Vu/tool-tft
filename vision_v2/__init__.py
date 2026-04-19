@@ -1,0 +1,107 @@
+"""
+Vision V2 - Computer Vision Module cho TFT Bot V5
+
+OCR-first approach, hỗ trợ đa ngôn ngữ, confidence scoring.
+"""
+
+from vision_v2.types import (
+    DetectionResult,
+    ChampionDetection,
+    ItemDetection,
+    GoldDetection,
+    StageDetection,
+    LevelDetection,
+    HPDetection,
+    UISnapshot,
+    UIRegions,
+    GameState,
+    ActionPlan,
+    BuyAction,
+    SellAction,
+    RollAction,
+    BuyXPAction,
+    PositionAction,
+    CombineItemAction,
+)
+
+from vision_v2.capture import (
+    capture_screen,
+    capture_region,
+    ScreenshotCapture,
+)
+
+from vision_v2.ocr import (
+    OCREngine,
+    ocr_text,
+    ocr_champion_name,
+    ocr_gold,
+    ocr_stage,
+    ocr_level,
+)
+
+from vision_v2.template import (
+    TemplateMatcher,
+    match_template,
+    match_champion,
+)
+
+from vision_v2.color import (
+    detect_cost_color,
+    detect_border_color,
+    ColorDetector,
+)
+
+from vision_v2.regions import (
+    detect_ui_regions,
+    detect_shop_slots,
+    detect_gold_box,
+    detect_stage_text,
+    auto_calibrate_regions,
+)
+
+__version__ = "2.0.0"
+__all__ = [
+    # Types
+    "DetectionResult",
+    "ChampionDetection",
+    "ItemDetection",
+    "GoldDetection",
+    "StageDetection",
+    "LevelDetection",
+    "HPDetection",
+    "UISnapshot",
+    "UIRegions",
+    "GameState",
+    "ActionPlan",
+    "BuyAction",
+    "SellAction",
+    "RollAction",
+    "BuyXPAction",
+    "PositionAction",
+    "CombineItemAction",
+    # Capture
+    "capture_screen",
+    "capture_region",
+    "ScreenshotCapture",
+    # OCR
+    "OCREngine",
+    "ocr_text",
+    "ocr_champion_name",
+    "ocr_gold",
+    "ocr_stage",
+    "ocr_level",
+    # Template
+    "TemplateMatcher",
+    "match_template",
+    "match_champion",
+    # Color
+    "detect_cost_color",
+    "detect_border_color",
+    "ColorDetector",
+    # Regions
+    "detect_ui_regions",
+    "detect_shop_slots",
+    "detect_gold_box",
+    "detect_stage_text",
+    "auto_calibrate_regions",
+]
