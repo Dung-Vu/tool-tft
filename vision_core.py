@@ -1,0 +1,1373 @@
+"""
+TFT Bot — Computer Vision Module (V5)
+
+Features:
+- Snapshot-based UI capture for phase detection
+- OCR helpers for gold / level / HP / stage / timer
+- Shop, bench, board, and item bench scanning
+- Template matching for champions and optional item components
+- Debug frame auto-save
+
+Resolution: 1920x1080 (Borderless Windowed)
+"""
+
+from __future__ import annotations
+
+import ctypes
+import ctypes.wintypes
+import json
+import os
+import time
+
+import cv2
+import numpy as np
+
+import board as brd
+import config
+from bot_types import BoardUnitVision, GamePhase, ItemStack, UISnapshot
+from item_data import get_missing_item_templates, normalize_item_name
+
+
+# Cost tier border colors (approximate BGR values for shop slot borders)
+COST_COLORS_BGR = {
+    1: (128, 128, 128),
+    2: (0, 180, 0),
+    3: (200, 100, 0),
+    4: (180, 0, 180),
+    5: (0, 200, 255),
+}
+
+# Vision thresholds - configurable for different environments
+THRESHOLD_CHAMPION_MATCH = 0.65  # Minimum confidence for champion detection
+THRESHOLD_ITEM_MATCH = 0.46  # Minimum confidence for item detection
+THRESHOLD_DIGIT_MATCH = 0.36  # Minimum confidence for digit OCR
+THRESHOLD_ACCEPT_BUTTON = 0.8  # Minimum confidence for accept button detection
+
+# Region occupancy thresholds
+MIN_REGION_VARIANCE = 320.0  # Minimum variance for occupied region
+MIN_REGION_SATURATION = 18.0  # Minimum saturation for occupied region
+MIN_REGION_BRIGHTNESS = 30.0  # Minimum brightness for occupied region
+
+# Board state detection thresholds
+BOARD_MIN_VARIANCE = 620.0
+BOARD_MIN_SATURATION = 16.0
+BOARD_MIN_BRIGHTNESS = 28.0
+
+# Carousel detection thresholds
+CAROUSEL_MIN_BRIGHTNESS = 85
+CAROUSEL_MIN_SATURATION = 45
+CAROUSEL_MIN_GOLD_RATIO = 0.025
+
+DEBUG_DIR = "debug_frames"
+
+# Cache for digit templates (0-9) grouped by size variant.
+# Only 3 groups exist: "default", "large", "small" - fixed memory footprint.
+_digit_template_cache: dict[str, dict[int, np.ndarray]] = {}
+
+
+def _to_local_point(point: tuple[int, int], frame_origin: tuple[int, int] = (0, 0)) -> tuple[int, int]:
+    return (int(point[0] - frame_origin[0]), int(point[1] - frame_origin[1]))
+
+
+def _to_local_region(
+    region: tuple[int, int, int, int],
+    frame_origin: tuple[int, int] = (0, 0),
+) -> tuple[int, int, int, int]:
+    return (
+        int(region[0] - frame_origin[0]),
+        int(region[1] - frame_origin[1]),
+        int(region[2]),
+        int(region[3]),
+    )
+
+
+def _ensure_bgr(screenshot_img: np.ndarray) -> np.ndarray:
+    if len(screenshot_img.shape) == 3 and screenshot_img.shape[2] == 4:
+        return cv2.cvtColor(screenshot_img, cv2.COLOR_BGRA2BGR)
+    return screenshot_img
+
+
+def _prepare_template_image(template_img: np.ndarray | None) -> np.ndarray | None:
+    if template_img is None:
+        return None
+
+    if len(template_img.shape) == 2:
+        return cv2.cvtColor(template_img, cv2.COLOR_GRAY2BGR)
+
+    if template_img.shape[2] == 4:
+        alpha = template_img[:, :, 3]
+        bgr = template_img[:, :, :3]
+        mask = (alpha > 0).astype(np.uint8)
+        nonzero = cv2.findNonZero(mask)
+        if nonzero is not None:
+            x, y, width, height = cv2.boundingRect(nonzero)
+            bgr = bgr[y:y + height, x:x + width]
+            alpha = alpha[y:y + height, x:x + width]
+
+        alpha_float = (alpha.astype(np.float32) / 255.0)[:, :, None]
+        bgr = (bgr.astype(np.float32) * alpha_float).astype(np.uint8)
+        return bgr
+
+    return template_img[:, :, :3]
+
+
+def _normalized_gray(image: np.ndarray) -> np.ndarray:
+    gray = cv2.cvtColor(_ensure_bgr(image), cv2.COLOR_BGR2GRAY)
+    gray = cv2.GaussianBlur(gray, (3, 3), 0)
+    return cv2.equalizeHist(gray)
+
+
+def _edge_image(image: np.ndarray) -> np.ndarray:
+    gray = image if len(image.shape) == 2 else _normalized_gray(image)
+    return cv2.Canny(gray, 60, 140)
+
+
+def _region_stats(crop: np.ndarray) -> dict[str, float]:
+    if crop.size == 0:
+        return {"brightness": 0.0, "saturation": 0.0, "variance": 0.0}
+
+    crop_bgr = _ensure_bgr(crop)
+    gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
+    hsv = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2HSV)
+    return {
+        "brightness": round(float(np.mean(hsv[:, :, 2])), 2),
+        "saturation": round(float(np.mean(hsv[:, :, 1])), 2),
+        "variance": round(float(np.var(gray)), 2),
+    }
+
+
+def _confidence_band(confidence: float) -> str:
+    if confidence >= 0.78:
+        return "strong"
+    if confidence >= 0.6:
+        return "ok"
+    if confidence >= 0.45:
+        return "weak"
+    return "low"
+
+
+def _rank_name_matches_in_crop(
+    crop: np.ndarray,
+    templates: dict[str, np.ndarray],
+    scales: tuple[float, ...],
+    method: str = "default",
+) -> list[tuple[str, float]]:
+    if crop.size == 0 or not templates:
+        return []
+
+    crop = _ensure_bgr(crop)
+    crop_gray = _normalized_gray(crop) if method == "item" else None
+    crop_edges = _edge_image(crop_gray) if method == "item" else None
+    ranked_scores: list[tuple[str, float]] = []
+
+    for name, template in templates.items():
+        best_score = 0.0
+        for scale in scales:
+            if scale == 1.0:
+                scaled_template = template
+            else:
+                new_w = max(10, int(template.shape[1] * scale))
+                new_h = max(10, int(template.shape[0] * scale))
+                scaled_template = cv2.resize(template, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+
+            if scaled_template.shape[0] > crop.shape[0] or scaled_template.shape[1] > crop.shape[1]:
+                continue
+
+            if method == "item":
+                template_gray = _normalized_gray(scaled_template)
+                template_edges = _edge_image(template_gray)
+
+                gray_result = cv2.matchTemplate(crop_gray, template_gray, cv2.TM_CCOEFF_NORMED)
+                edge_result = cv2.matchTemplate(crop_edges, template_edges, cv2.TM_CCOEFF_NORMED)
+                _gray_min, gray_max, _gray_min_loc, _gray_max_loc = cv2.minMaxLoc(gray_result)
+                _edge_min, edge_max, _edge_min_loc, _edge_max_loc = cv2.minMaxLoc(edge_result)
+                score = (gray_max * 0.42) + (edge_max * 0.58)
+            else:
+                result = cv2.matchTemplate(crop, scaled_template, cv2.TM_CCOEFF_NORMED)
+                _min_val, max_val, _min_loc, _max_loc = cv2.minMaxLoc(result)
+                score = max_val
+
+            if score > best_score:
+                best_score = float(score)
+
+        ranked_scores.append((name, round(best_score, 4)))
+
+    ranked_scores.sort(key=lambda entry: entry[1], reverse=True)
+    return ranked_scores
+
+
+def get_shop_region() -> dict:
+    """Get MSS-compatible region dict for JUST the shop area."""
+    first_slot = brd.SHOP_SLOTS[0]
+    last_slot = brd.SHOP_SLOTS[4]
+    return {
+        "top": first_slot[1] - 80,
+        "left": first_slot[0] - 90,
+        "width": (last_slot[0] - first_slot[0]) + 180,
+        "height": 160,
+    }
+
+
+def get_bench_region() -> dict:
+    """Get MSS-compatible region dict for JUST the bench area."""
+    first_bench = brd.BENCH_SLOTS[0]
+    last_bench = brd.BENCH_SLOTS[8]
+    return {
+        "top": first_bench[1] - 60,
+        "left": first_bench[0] - 60,
+        "width": (last_bench[0] - first_bench[0]) + 120,
+        "height": 120,
+    }
+
+
+def get_item_bench_region() -> dict:
+    """Get MSS-compatible region dict for the item bench area."""
+    first_slot = brd.ITEM_BENCH_SLOTS[0]
+    last_slot = brd.ITEM_BENCH_SLOTS[-1]
+    return {
+        "top": first_slot[1] - 35,
+        "left": first_slot[0] - 35,
+        "width": (last_slot[0] - first_slot[0]) + 70,
+        "height": 70,
+    }
+
+
+def find_template(
+    screenshot_img: np.ndarray,
+    template_img: np.ndarray,
+    threshold: float = 0.8,
+) -> tuple[bool, tuple | None]:
+    """
+    Search for a template image inside a screenshot.
+    Returns: (True, (x, y, w, h)) if found, else (False, None)
+    """
+    if template_img is None:
+        return False, None
+
+    screenshot_img = _ensure_bgr(screenshot_img)
+    th, tw = template_img.shape[:2]
+    if th > screenshot_img.shape[0] or tw > screenshot_img.shape[1]:
+        return False, None
+
+    result = cv2.matchTemplate(screenshot_img, template_img, cv2.TM_CCOEFF_NORMED)
+    _min_val, max_val, _min_loc, max_loc = cv2.minMaxLoc(result)
+
+    if max_val >= threshold:
+        return True, (max_loc[0], max_loc[1], tw, th)
+
+    return False, None
+
+
+def find_all_templates(
+    screenshot_img: np.ndarray,
+    template_img: np.ndarray,
+    threshold: float = 0.8,
+) -> list[tuple[int, int, int, int]]:
+    """Find all locations where template matches above threshold with simple NMS."""
+    if template_img is None:
+        return []
+
+    screenshot_img = _ensure_bgr(screenshot_img)
+    th, tw = template_img.shape[:2]
+    if th > screenshot_img.shape[0] or tw > screenshot_img.shape[1]:
+        return []
+
+    result = cv2.matchTemplate(screenshot_img, template_img, cv2.TM_CCOEFF_NORMED)
+    locations = np.where(result >= threshold)
+    matches = []
+
+    for pt in zip(*locations[::-1]):
+        too_close = False
+        for existing in matches:
+            if abs(pt[0] - existing[0]) < tw // 2 and abs(pt[1] - existing[1]) < th // 2:
+                too_close = True
+                break
+        if not too_close:
+            matches.append((pt[0], pt[1], tw, th))
+
+    return matches
+
+
+def load_champion_templates(
+    champions_dir: str = "assets/champions",
+    allowed_names: set[str] | None = None,
+) -> dict[str, np.ndarray]:
+    """Load all champion template images from the assets folder."""
+    templates = {}
+
+    if not os.path.exists(champions_dir):
+        print(f"Warning: Champions directory not found: {champions_dir}")
+        return templates
+
+    for filename in os.listdir(champions_dir):
+        if not filename.lower().endswith((".png", ".jpg", ".jpeg")):
+            continue
+        name = config.normalize_champion_name(os.path.splitext(filename)[0])
+        if allowed_names is not None and name not in allowed_names:
+            continue
+        path = os.path.join(champions_dir, filename)
+        img = _prepare_template_image(cv2.imread(path, cv2.IMREAD_UNCHANGED))
+        if img is not None:
+            templates[name] = img
+
+    if templates:
+        print(f"Loaded {len(templates)} champion templates")
+    else:
+        print("Warning: No champion templates found!")
+
+    return templates
+
+
+def load_item_templates(items_dir: str = "assets/items/components") -> dict[str, np.ndarray]:
+    """Load optional item templates from captures or downloaded transparent PNG icons."""
+    templates = {}
+    if not os.path.isdir(items_dir):
+        return templates
+
+    for filename in os.listdir(items_dir):
+        if not filename.lower().endswith((".png", ".jpg", ".jpeg")):
+            continue
+        name = normalize_item_name(os.path.splitext(filename)[0])
+        path = os.path.join(items_dir, filename)
+        img = _prepare_template_image(cv2.imread(path, cv2.IMREAD_UNCHANGED))
+        if img is not None:
+            templates[name] = img
+
+    return templates
+
+
+def get_missing_item_template_names(item_templates: dict[str, np.ndarray]) -> list[str]:
+    """Return canonical component names that do not yet have a loaded template."""
+    return get_missing_item_templates(set(item_templates.keys()))
+
+
+def describe_snapshot(snapshot: UISnapshot) -> str:
+    """Build a concise diagnostic string for the latest UI snapshot."""
+    shop_bits = []
+    for slot_index, champion_name in enumerate(snapshot.shop):
+        if not champion_name:
+            continue
+        cost = snapshot.shop_costs[slot_index] if slot_index < len(snapshot.shop_costs) else 0
+        shop_bits.append(f"{slot_index}:{champion_name}/{cost or '?'}g")
+
+    bench_units = [champion for champion in snapshot.bench if champion]
+    board_units = [
+        f"{unit.name or 'unknown'}@({unit.row},{unit.col})/{unit.star_level}*"
+        for unit in snapshot.board_units
+    ]
+    item_units = [
+        f"{item.slot_index}:{item.name or ('occupied' if item.occupied else 'empty')}"
+        for item in snapshot.items
+        if item.occupied
+    ]
+
+    lines = [
+        f"phase={snapshot.phase.value} in_game={snapshot.in_game} carousel={snapshot.carousel_visible}",
+        f"stage={snapshot.stage or '?'} timer={snapshot.timer} gold={snapshot.gold} level={snapshot.level} hp={snapshot.hp}",
+        f"shop=[{', '.join(shop_bits) if shop_bits else 'none'}]",
+        f"bench=[{', '.join(bench_units) if bench_units else 'none'}]",
+        f"board=[{', '.join(board_units) if board_units else 'none'}]",
+        f"items=[{', '.join(item_units) if item_units else 'none'}]",
+    ]
+    return "\n".join(lines)
+
+
+def get_foreground_window_title() -> str:
+    """Return the current foreground window title on Windows."""
+    try:
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return ""
+
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return ""
+
+        buffer = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buffer, length + 1)
+        return buffer.value.strip()
+    except Exception:
+        return ""
+
+
+def get_foreground_window_rect() -> tuple[int, int, int, int] | None:
+    """Return the current foreground window rect on Windows as (left, top, width, height)."""
+    try:
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return None
+
+        rect = ctypes.wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return None
+
+        width = int(rect.right - rect.left)
+        height = int(rect.bottom - rect.top)
+        if width <= 0 or height <= 0:
+            return None
+        return (int(rect.left), int(rect.top), width, height)
+    except Exception:
+        return None
+
+
+def is_probable_tft_window(window_title: str) -> bool:
+    """Best-effort check for a foreground TFT/League game window."""
+    title = (window_title or "").strip().lower()
+    if not title:
+        return False
+    return any(
+        token in title
+        for token in (
+            "league of legends",
+            "teamfight tactics",
+            "riot games",
+        )
+    )
+
+
+def _analyze_digit_region(
+    screenshot_img: np.ndarray,
+    region: tuple[int, int, int, int],
+    frame_origin: tuple[int, int] = (0, 0),
+    template_group: str = "default",
+    max_digits: int | None = None,
+    stage_format: bool = False,
+) -> dict[str, object]:
+    image = _ensure_bgr(screenshot_img)
+    x, y, w, h = _to_local_region(region, frame_origin)
+    crop = image[y:y + h, x:x + w]
+    analysis: dict[str, object] = {
+        "region": [int(x), int(y), int(w), int(h)],
+        "digits": [],
+        "value": -1,
+        "text": "",
+        "candidate_count": 0,
+        "accepted_count": 0,
+        "candidates": [],
+        "stats": _region_stats(crop),
+    }
+    if crop.size == 0:
+        return analysis
+
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    gray = cv2.resize(gray, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+    gray = cv2.GaussianBlur(gray, (3, 3), 0)
+    _threshold, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    if np.mean(binary == 255) > 0.5:
+        binary = cv2.bitwise_not(binary)
+
+    contours, _hierarchy = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return analysis
+
+    height = binary.shape[0]
+    digit_boxes = []
+    for contour in contours:
+        dx, dy, dw, dh = cv2.boundingRect(contour)
+        if dh < max(8, int(height * 0.28)) or dw < 3:
+            continue
+        digit_boxes.append((dx, dy, dw, dh))
+    digit_boxes.sort(key=lambda box: box[0])
+
+    templates = _load_digit_templates(template_group)
+    if not templates:
+        analysis["candidate_count"] = len(digit_boxes)
+        return analysis
+
+    accepted_digits: list[str] = []
+    candidates: list[dict[str, object]] = []
+    for dx, dy, dw, dh in digit_boxes:
+        digit_crop = binary[dy:dy + dh, dx:dx + dw]
+        digit, confidence = _match_digit(digit_crop, templates)
+        accepted = digit >= 0 and confidence >= THRESHOLD_DIGIT_MATCH
+        candidate = {
+            "box": [int(dx), int(dy), int(dw), int(dh)],
+            "digit": int(digit) if digit >= 0 else None,
+            "confidence": round(float(confidence), 4),
+            "accepted": accepted,
+        }
+        candidates.append(candidate)
+        if accepted:
+            accepted_digits.append(str(digit))
+
+    analysis["candidate_count"] = len(candidates)
+    analysis["accepted_count"] = sum(1 for candidate in candidates if candidate["accepted"])
+    analysis["digits"] = accepted_digits
+    analysis["candidates"] = candidates
+
+    if stage_format:
+        analysis["text"] = f"{accepted_digits[0]}-{accepted_digits[1]}" if len(accepted_digits) >= 2 else ""
+        analysis["value"] = analysis["text"]
+    else:
+        parsed_value = _digits_to_int(accepted_digits, max_digits=max_digits)
+        analysis["text"] = "".join(accepted_digits)
+        analysis["value"] = parsed_value
+
+    return analysis
+
+
+def build_snapshot_diagnostics(
+    screenshot_img: np.ndarray,
+    snapshot: UISnapshot,
+    champion_templates: dict[str, np.ndarray] | None = None,
+    item_templates: dict[str, np.ndarray] | None = None,
+    frame_origin: tuple[int, int] = (0, 0),
+) -> dict[str, object]:
+    screenshot_img = _ensure_bgr(screenshot_img)
+    champion_templates = champion_templates or {}
+    item_templates = item_templates or {}
+    shop_visible = _shop_visible(screenshot_img, frame_origin=frame_origin)
+    foreground_window = get_foreground_window_title()
+
+    diagnostics: dict[str, object] = {
+        "summary": {
+            "phase": snapshot.phase.value,
+            "in_game": snapshot.in_game,
+            "carousel_visible": snapshot.carousel_visible,
+            "shop_visible": shop_visible,
+            "foreground_window": foreground_window,
+            "foreground_matches_tft": is_probable_tft_window(foreground_window),
+            "stage": snapshot.stage,
+            "timer": snapshot.timer,
+            "gold": snapshot.gold,
+            "level": snapshot.level,
+            "hp": snapshot.hp,
+            "board_occupancy": snapshot.board_occupancy,
+        },
+        "ocr": {
+            "gold": _analyze_digit_region(screenshot_img, brd.GOLD_REGION, frame_origin=frame_origin, template_group="default"),
+            "level": _analyze_digit_region(screenshot_img, brd.LEVEL_REGION, frame_origin=frame_origin, template_group="small", max_digits=2),
+            "stage": _analyze_digit_region(screenshot_img, brd.STAGE_REGION, frame_origin=frame_origin, template_group="small", stage_format=True),
+            "timer": _analyze_digit_region(screenshot_img, brd.ROUND_TIMER_REGION, frame_origin=frame_origin, template_group="large", max_digits=2),
+            "hp": _analyze_digit_region(screenshot_img, brd.HP_REGION, frame_origin=frame_origin, template_group="small", max_digits=3),
+        },
+        "items": [],
+        "shop": [],
+        "board": [],
+    }
+
+    for item_stack in snapshot.items:
+        item_x, item_y = brd.get_item_bench_slot_center(item_stack.slot_index)
+        crop = _crop_region(screenshot_img, item_x, item_y, half_w=24, half_h=24, frame_origin=frame_origin)
+        ranked = _rank_name_matches_in_crop(
+            crop,
+            item_templates,
+            scales=(1.0, 0.9, 0.8, 0.7, 0.6),
+            method="item",
+        )[:3]
+        diagnostics["items"].append(
+            {
+                "slot": int(item_stack.slot_index),
+                "occupied": bool(item_stack.occupied),
+                "name": item_stack.name,
+                "confidence": round(float(item_stack.confidence), 4),
+                "quality": _confidence_band(float(item_stack.confidence)),
+                "stats": _region_stats(crop),
+                "top_candidates": [[name, score] for name, score in ranked],
+            }
+        )
+
+    if snapshot.in_game and champion_templates:
+        for slot_index, (slot_x, slot_y) in enumerate(brd.SHOP_SLOTS):
+            crop = _crop_region(screenshot_img, slot_x, slot_y, half_w=70, half_h=50, frame_origin=frame_origin)
+            ranked = _rank_name_matches_in_crop(
+                crop,
+                champion_templates,
+                scales=(1.0, 0.8, 0.6),
+            )[:3]
+            best_score = ranked[0][1] if ranked else 0.0
+            diagnostics["shop"].append(
+                {
+                    "slot": int(slot_index),
+                    "name": snapshot.shop[slot_index],
+                    "cost": int(snapshot.shop_costs[slot_index]) if slot_index < len(snapshot.shop_costs) else 0,
+                    "confidence": round(float(best_score), 4),
+                    "quality": _confidence_band(float(best_score)),
+                    "top_candidates": [[name, score] for name, score in ranked],
+                }
+            )
+
+    for unit in snapshot.board_units:
+        diagnostics["board"].append(
+            {
+                "row": int(unit.row),
+                "col": int(unit.col),
+                "name": unit.name,
+                "star_level": int(unit.star_level),
+                "confidence": round(float(unit.confidence), 4),
+                "quality": _confidence_band(float(unit.confidence)),
+            }
+        )
+
+    return diagnostics
+
+
+def describe_snapshot_diagnostics(report: dict[str, object]) -> str:
+    summary = report["summary"]
+    foreground_window = summary.get("foreground_window") or "?"
+    lines = [
+        (
+            f"phase={summary['phase']} in_game={summary['in_game']} carousel={summary['carousel_visible']} "
+            f"shop_visible={summary['shop_visible']} "
+            f"window={foreground_window!r} tft_window={summary['foreground_matches_tft']} "
+            f"stage={summary['stage'] or '?'} timer={summary['timer']} gold={summary['gold']} "
+            f"level={summary['level']} hp={summary['hp']} board={summary['board_occupancy']}"
+        ),
+        "OCR:",
+    ]
+
+    for label in ("gold", "level", "stage", "timer", "hp"):
+        entry = report["ocr"][label]
+        value = entry["value"] if entry["value"] not in (-1, "") else "?"
+        digits = "".join(entry["digits"]) if entry["digits"] else "none"
+        stats = entry["stats"]
+        lines.append(
+            f"  {label}: value={value} digits={digits} accepted={entry['accepted_count']}/{entry['candidate_count']} "
+            f"brightness={stats['brightness']} sat={stats['saturation']} var={stats['variance']}"
+        )
+
+    item_entries = report["items"]
+    if item_entries:
+        lines.append("Items:")
+        for entry in item_entries:
+            if not entry["occupied"] and not entry["name"]:
+                continue
+            top_candidates = ", ".join(f"{name}:{score:.2f}" for name, score in entry["top_candidates"]) or "none"
+            lines.append(
+                f"  slot {entry['slot']}: occupied={entry['occupied']} guess={entry['name'] or '?'} "
+                f"score={entry['confidence']:.2f} quality={entry['quality']} top=[{top_candidates}]"
+            )
+
+    shop_entries = report["shop"]
+    if shop_entries:
+        lines.append("Shop:")
+        for entry in shop_entries:
+            top_candidates = ", ".join(f"{name}:{score:.2f}" for name, score in entry["top_candidates"]) or "none"
+            lines.append(
+                f"  slot {entry['slot']}: {entry['name'] or '?'} cost={entry['cost'] or '?'} "
+                f"score={entry['confidence']:.2f} quality={entry['quality']} top=[{top_candidates}]"
+            )
+    elif not summary["in_game"]:
+        lines.append("Shop: skipped (not in game)")
+
+    board_entries = report["board"]
+    if board_entries:
+        lines.append(f"Board units: {len(board_entries)}")
+        for entry in board_entries[:8]:
+            lines.append(
+                f"  occupied ({entry['row']},{entry['col']}): "
+                f"{entry['star_level']}* score={entry['confidence']:.2f} quality={entry['quality']}"
+            )
+
+    return "\n".join(lines)
+
+
+def save_snapshot_diagnostic_json(report: dict[str, object], label: str = "snapshot") -> str:
+    os.makedirs(DEBUG_DIR, exist_ok=True)
+    timestamp = time.strftime("%Y%m%d_%H%M%S")
+    filepath = os.path.join(DEBUG_DIR, f"diagnostic_{timestamp}_{label}.json")
+    with open(filepath, "w", encoding="utf-8") as handle:
+        json.dump(report, handle, indent=2, ensure_ascii=False)
+    return filepath
+
+
+def save_snapshot_diagnostic_frame(
+    screenshot_img: np.ndarray,
+    snapshot: UISnapshot,
+    label: str = "snapshot",
+    frame_origin: tuple[int, int] = (0, 0),
+) -> str:
+    """Save a diagnostic frame annotated with OCR regions and detected state."""
+    os.makedirs(DEBUG_DIR, exist_ok=True)
+    frame = _ensure_bgr(screenshot_img.copy())
+
+    for slot_index, (slot_x, slot_y) in enumerate(brd.SHOP_SLOTS):
+        slot_x, slot_y = _to_local_point((slot_x, slot_y), frame_origin)
+        x1, y1 = slot_x - 70, slot_y - 50
+        x2, y2 = slot_x + 70, slot_y + 50
+        cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 0, 255), 2)
+        if slot_index < len(snapshot.shop) and snapshot.shop[slot_index]:
+            item_label = snapshot.shop[slot_index]
+            if slot_index < len(snapshot.shop_costs) and snapshot.shop_costs[slot_index] > 0:
+                item_label += f" {snapshot.shop_costs[slot_index]}g"
+            cv2.putText(frame, item_label, (x1, y1 - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+
+    for slot_index, (bench_x, bench_y) in enumerate(brd.BENCH_SLOTS):
+        bench_x, bench_y = _to_local_point((bench_x, bench_y), frame_origin)
+        cv2.circle(frame, (bench_x, bench_y), 8, (0, 255, 255), 2)
+        if slot_index < len(snapshot.bench) and snapshot.bench[slot_index]:
+            cv2.putText(frame, snapshot.bench[slot_index], (bench_x - 28, bench_y - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 255), 1)
+
+    for item_stack in snapshot.items:
+        item_x, item_y = brd.get_item_bench_slot_center(item_stack.slot_index)
+        item_x, item_y = _to_local_point((item_x, item_y), frame_origin)
+        color = (0, 200, 255) if item_stack.occupied else (90, 90, 90)
+        cv2.rectangle(frame, (item_x - 20, item_y - 20), (item_x + 20, item_y + 20), color, 2)
+        if item_stack.name:
+            cv2.putText(frame, item_stack.name, (item_x - 26, item_y - 24), cv2.FONT_HERSHEY_SIMPLEX, 0.35, color, 1)
+
+    for unit in snapshot.board_units:
+        board_x, board_y = brd.get_board_hex_coords(unit.row, unit.col)
+        board_x, board_y = _to_local_point((board_x, board_y), frame_origin)
+        cv2.circle(frame, (board_x, board_y), 10, (255, 200, 0), 2)
+        label_text = f"{unit.name or '?'} {unit.star_level}*"
+        cv2.putText(frame, label_text, (board_x - 30, board_y - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (255, 200, 0), 1)
+
+    diagnostic_regions = [
+        (brd.GOLD_REGION, f"Gold {snapshot.gold}"),
+        (brd.LEVEL_REGION, f"Lv {snapshot.level}"),
+        (brd.STAGE_REGION, f"Stage {snapshot.stage or '?'}"),
+        (brd.ROUND_TIMER_REGION, f"Timer {snapshot.timer}"),
+        (brd.HP_REGION, f"HP {snapshot.hp}"),
+        (brd.CAROUSEL_CENTER_REGION, f"Carousel {snapshot.carousel_visible}"),
+    ]
+    for region, text in diagnostic_regions:
+        x, y, width, height = _to_local_region(region, frame_origin)
+        cv2.rectangle(frame, (x, y), (x + width, y + height), (255, 255, 0), 2)
+        cv2.putText(frame, text, (x, max(16, y - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 0), 1)
+
+    cv2.putText(frame, f"Phase: {snapshot.phase.value}", (26, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+    cv2.putText(frame, f"Round key: {snapshot.round_key or '?'}", (26, 58), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (220, 220, 220), 2)
+
+    timestamp = time.strftime("%Y%m%d_%H%M%S")
+    filepath = os.path.join(DEBUG_DIR, f"diagnostic_{timestamp}_{label}.png")
+    cv2.imwrite(filepath, frame)
+    return filepath
+
+
+def save_calibration_preview_frame(
+    screenshot_img: np.ndarray,
+    label: str = "calibration",
+    frame_origin: tuple[int, int] = (0, 0),
+) -> str:
+    """Save a frame showing the currently active calibration anchors and regions."""
+    os.makedirs(DEBUG_DIR, exist_ok=True)
+    frame = _ensure_bgr(screenshot_img.copy())
+
+    for slot_index, (slot_x, slot_y) in enumerate(brd.SHOP_SLOTS):
+        slot_x, slot_y = _to_local_point((slot_x, slot_y), frame_origin)
+        cv2.circle(frame, (slot_x, slot_y), 10, (0, 0, 255), 2)
+        cv2.putText(frame, f"shop {slot_index}", (slot_x - 26, slot_y - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 255), 1)
+
+    for slot_index, (bench_x, bench_y) in enumerate(brd.BENCH_SLOTS):
+        bench_x, bench_y = _to_local_point((bench_x, bench_y), frame_origin)
+        cv2.circle(frame, (bench_x, bench_y), 9, (0, 255, 255), 2)
+        cv2.putText(frame, f"bench {slot_index}", (bench_x - 26, bench_y - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 255), 1)
+
+    for slot_index, (item_x, item_y) in enumerate(brd.ITEM_BENCH_SLOTS):
+        item_x, item_y = _to_local_point((item_x, item_y), frame_origin)
+        cv2.rectangle(frame, (item_x - 20, item_y - 20), (item_x + 20, item_y + 20), (0, 200, 255), 2)
+        cv2.putText(frame, f"item {slot_index}", (item_x - 24, item_y - 24), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 200, 255), 1)
+
+    for (row, col), (board_x, board_y) in brd.BOARD_HEXES.items():
+        board_x, board_y = _to_local_point((board_x, board_y), frame_origin)
+        cv2.circle(frame, (board_x, board_y), 10, (255, 200, 0), 2)
+        cv2.putText(frame, f"{row},{col}", (board_x - 12, board_y - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (255, 200, 0), 1)
+
+    preview_regions = [
+        (brd.GOLD_REGION, "Gold"),
+        (brd.LEVEL_REGION, "Level"),
+        (brd.STAGE_REGION, "Stage"),
+        (brd.ROUND_TIMER_REGION, "Timer"),
+        (brd.HP_REGION, "HP"),
+        (brd.CAROUSEL_CENTER_REGION, "Carousel"),
+    ]
+    for region, region_label in preview_regions:
+        x, y, width, height = _to_local_region(region, frame_origin)
+        cv2.rectangle(frame, (x, y), (x + width, y + height), (255, 255, 0), 2)
+        cv2.putText(frame, region_label, (x, max(18, y - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 0), 1)
+
+    cv2.putText(frame, "Calibration preview", (26, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+    timestamp = time.strftime("%Y%m%d_%H%M%S")
+    filepath = os.path.join(DEBUG_DIR, f"calibration_{timestamp}_{label}.png")
+    cv2.imwrite(filepath, frame)
+    return filepath
+
+
+def read_shop(
+    screenshot_img: np.ndarray,
+    champion_templates: dict[str, np.ndarray],
+    threshold: float = THRESHOLD_CHAMPION_MATCH,
+    frame_origin: tuple[int, int] = (0, 0),
+) -> list[str | None]:
+    """Read the 5 shop slots and identify which champion is in each slot."""
+    screenshot_img = _ensure_bgr(screenshot_img)
+    results = [None] * 5
+
+    for slot_idx in range(5):
+        slot_x, slot_y = brd.SHOP_SLOTS[slot_idx]
+        crop = _crop_region(screenshot_img, slot_x, slot_y, half_w=70, half_h=50, frame_origin=frame_origin)
+        name, _confidence = _match_name_in_crop(
+            crop,
+            champion_templates,
+            scales=(1.0, 0.8, 0.6),
+            threshold=threshold,
+        )
+        results[slot_idx] = name
+
+    return results
+
+
+def detect_slot_cost(
+    screenshot_img: np.ndarray,
+    slot_idx: int,
+    frame_origin: tuple[int, int] = (0, 0),
+) -> int:
+    """
+    Detect the cost tier of a shop slot based on border color.
+    Returns cost (1-5) or 0 if unknown.
+    """
+    screenshot_img = _ensure_bgr(screenshot_img)
+    slot_x, slot_y = brd.SHOP_SLOTS[slot_idx]
+    slot_x, slot_y = _to_local_point((slot_x, slot_y), frame_origin)
+
+    border_y = max(0, slot_y - 48)
+    sample_region = screenshot_img[border_y:border_y + 5, max(0, slot_x - 20):slot_x + 20]
+    if sample_region.size == 0:
+        return 0
+
+    avg_color = np.mean(sample_region, axis=(0, 1))
+    best_cost = 0
+    best_dist = 999.0
+
+    for cost, color in COST_COLORS_BGR.items():
+        dist = np.sqrt(sum((avg_color[i] - color[i]) ** 2 for i in range(3)))
+        if dist < best_dist:
+            best_dist = dist
+            best_cost = cost
+
+    return best_cost if best_dist < 80 else 0
+
+
+def save_debug_frame(
+    screenshot_img: np.ndarray,
+    shop_results: list,
+    label: str = "",
+    frame_origin: tuple[int, int] = (0, 0),
+) -> str:
+    """Save a debug frame with timestamp for later analysis."""
+    os.makedirs(DEBUG_DIR, exist_ok=True)
+
+    timestamp = time.strftime("%Y%m%d_%H%M%S")
+    filename = f"debug_{timestamp}_{label}.png"
+    filepath = os.path.join(DEBUG_DIR, filename)
+
+    frame = _ensure_bgr(screenshot_img.copy())
+
+    for i in range(min(5, len(shop_results))):
+        slot_x, slot_y = brd.SHOP_SLOTS[i]
+        slot_x, slot_y = _to_local_point((slot_x, slot_y), frame_origin)
+        x1, y1 = slot_x - 70, slot_y - 50
+        x2, y2 = slot_x + 70, slot_y + 50
+        cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 0, 255), 2)
+        name = shop_results[i] if shop_results[i] else "?"
+        cv2.putText(
+            frame,
+            name,
+            (x1, y1 - 5),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.5,
+            (0, 255, 0),
+            1,
+        )
+
+    cv2.imwrite(filepath, frame)
+    return filepath
+
+
+def read_gold(screenshot_img: np.ndarray, frame_origin: tuple[int, int] = (0, 0)) -> int:
+    """Read the player's current gold from the screen."""
+    digits = _read_digit_sequence_from_region(screenshot_img, brd.GOLD_REGION, frame_origin=frame_origin, template_group="default")
+    return _digits_to_int(digits)
+
+
+def read_level(screenshot_img: np.ndarray, frame_origin: tuple[int, int] = (0, 0)) -> int:
+    """Read the player's current level from the bottom-left UI."""
+    digits = _read_digit_sequence_from_region(screenshot_img, brd.LEVEL_REGION, frame_origin=frame_origin, template_group="small")
+    return _digits_to_int(digits, max_digits=2)
+
+
+def read_hp(screenshot_img: np.ndarray, frame_origin: tuple[int, int] = (0, 0)) -> int:
+    """Read the player's current HP from the right-side UI."""
+    digits = _read_digit_sequence_from_region(screenshot_img, brd.HP_REGION, frame_origin=frame_origin, template_group="small")
+    return _digits_to_int(digits)
+
+
+def read_stage(screenshot_img: np.ndarray, frame_origin: tuple[int, int] = (0, 0)) -> str:
+    """Read the stage display near the top center. Returns a string like '3-2'."""
+    digits = _read_digit_sequence_from_region(screenshot_img, brd.STAGE_REGION, frame_origin=frame_origin, template_group="small")
+    if len(digits) >= 2:
+        return f"{digits[0]}-{digits[1]}"
+    return ""
+
+
+def read_round_timer(screenshot_img: np.ndarray, frame_origin: tuple[int, int] = (0, 0)) -> int:
+    """Read the round countdown timer near the top center."""
+    digits = _read_digit_sequence_from_region(screenshot_img, brd.ROUND_TIMER_REGION, frame_origin=frame_origin, template_group="large")
+    return _digits_to_int(digits, max_digits=2)
+
+
+def read_bench(
+    screenshot_img: np.ndarray,
+    champion_templates: dict[str, np.ndarray],
+    threshold: float = THRESHOLD_CHAMPION_MATCH,
+    frame_origin: tuple[int, int] = (0, 0),
+) -> list[str | None]:
+    """Scan bench slots and identify champions sitting on the bench."""
+    screenshot_img = _ensure_bgr(screenshot_img)
+    results = [None] * 9
+
+    for slot_idx in range(9):
+        bx, by = brd.BENCH_SLOTS[slot_idx]
+        crop = _crop_region(screenshot_img, bx, by, half_w=50, half_h=50, frame_origin=frame_origin)
+        name, _confidence = _match_name_in_crop(
+            crop,
+            champion_templates,
+            scales=(0.5, 0.6, 0.8),
+            threshold=threshold,
+        )
+        results[slot_idx] = name
+
+    return results
+
+
+def detect_item_bench(
+    screenshot_img: np.ndarray,
+    item_templates: dict[str, np.ndarray] | None = None,
+    threshold: float = THRESHOLD_ITEM_MATCH,
+    frame_origin: tuple[int, int] = (0, 0),
+) -> list[ItemStack]:
+    """Detect item components on the item bench."""
+    screenshot_img = _ensure_bgr(screenshot_img)
+    item_templates = item_templates or {}
+    items: list[ItemStack] = []
+
+    for slot_idx, (x, y) in enumerate(brd.ITEM_BENCH_SLOTS):
+        crop = _crop_region(screenshot_img, x, y, half_w=24, half_h=24, frame_origin=frame_origin)
+        occupied = _region_is_occupied(crop, min_variance=MIN_REGION_VARIANCE, min_saturation=MIN_REGION_SATURATION, min_brightness=MIN_REGION_BRIGHTNESS)
+        name = None
+        confidence = 0.0
+        if occupied and item_templates:
+            name, confidence = _match_name_in_crop(
+                crop,
+                item_templates,
+                scales=(1.0, 0.9, 0.8, 0.7, 0.6),
+                threshold=threshold,
+                method="item",
+            )
+        items.append(
+            ItemStack(
+                slot_index=slot_idx,
+                name=name,
+                confidence=confidence if name else (0.35 if occupied else 0.0),
+                occupied=occupied,
+            )
+        )
+
+    return items
+
+
+def detect_board_state(
+    screenshot_img: np.ndarray,
+    champion_templates: dict[str, np.ndarray],
+    threshold: float = THRESHOLD_CHAMPION_MATCH,
+    frame_origin: tuple[int, int] = (0, 0),
+) -> list[BoardUnitVision]:
+    """Detect occupied board hexes and rough star levels."""
+    screenshot_img = _ensure_bgr(screenshot_img)
+    board_units: list[BoardUnitVision] = []
+
+    for (row, col), (x, y) in brd.BOARD_HEXES.items():
+        crop = _crop_region(
+            screenshot_img,
+            x,
+            y,
+            half_w=brd.BOARD_SCAN_RADIUS,
+            half_h=brd.BOARD_SCAN_RADIUS,
+            frame_origin=frame_origin,
+        )
+        if crop.size == 0:
+            continue
+        if not _region_is_occupied(crop, min_variance=BOARD_MIN_VARIANCE, min_saturation=BOARD_MIN_SATURATION, min_brightness=BOARD_MIN_BRIGHTNESS):
+            continue
+
+        board_units.append(
+            BoardUnitVision(
+                row=row,
+                col=col,
+                name=None,
+                star_level=_estimate_star_level(crop),
+                confidence=0.65,
+            )
+        )
+
+    return board_units
+
+
+def detect_carousel(screenshot_img: np.ndarray, frame_origin: tuple[int, int] = (0, 0)) -> bool:
+    """Best-effort carousel detector using the bright shared center platform."""
+    screenshot_img = _ensure_bgr(screenshot_img)
+    x, y, w, h = _to_local_region(brd.CAROUSEL_CENTER_REGION, frame_origin)
+    crop = screenshot_img[y:y + h, x:x + w]
+    if crop.size == 0:
+        return False
+
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    saturation = float(np.mean(hsv[:, :, 1]))
+    brightness = float(np.mean(hsv[:, :, 2]))
+    gold_mask = cv2.inRange(hsv, (15, 80, 120), (40, 255, 255))
+    gold_ratio = float(np.count_nonzero(gold_mask)) / gold_mask.size
+    return brightness > CAROUSEL_MIN_BRIGHTNESS and saturation > CAROUSEL_MIN_SATURATION and gold_ratio > CAROUSEL_MIN_GOLD_RATIO
+
+
+def detect_phase(
+    screenshot_img: np.ndarray,
+    stage: str = "",
+    timer: int = -1,
+    gold: int = -1,
+    level: int = -1,
+    shop_visible: bool | None = None,
+    window_matches_tft: bool | None = None,
+    frame_origin: tuple[int, int] = (0, 0),
+) -> tuple[GamePhase, bool]:
+    """Detect the current game phase from the UI."""
+    screenshot_img = _ensure_bgr(screenshot_img)
+    if detect_carousel(screenshot_img, frame_origin=frame_origin):
+        return GamePhase.CAROUSEL, True
+
+    if shop_visible is None:
+        shop_visible = _shop_visible(screenshot_img, frame_origin=frame_origin)
+    if window_matches_tft is None:
+        window_matches_tft = is_probable_tft_window(get_foreground_window_title())
+
+    strong_signal = bool(stage) or timer >= 0 or gold >= 0 or level > 0
+    in_game = strong_signal or (shop_visible and window_matches_tft)
+    if not in_game:
+        return GamePhase.IDLE, False
+
+    if timer >= 15:
+        return GamePhase.PLANNING, False
+    if 0 <= timer < 15:
+        return GamePhase.COMBAT, False
+
+    return (GamePhase.PLANNING if shop_visible else GamePhase.COMBAT), False
+
+
+def capture_core_snapshot(
+    screenshot_img: np.ndarray,
+    previous_snapshot: UISnapshot | None = None,
+    frame_origin: tuple[int, int] = (0, 0),
+) -> UISnapshot:
+    """Capture the lightest possible snapshot used for phase polling."""
+    screenshot_img = _ensure_bgr(screenshot_img)
+    timestamp = time.time()
+    stage = read_stage(screenshot_img, frame_origin=frame_origin)
+    timer = read_round_timer(screenshot_img, frame_origin=frame_origin)
+    gold = read_gold(screenshot_img, frame_origin=frame_origin)
+    level = read_level(screenshot_img, frame_origin=frame_origin)
+    hp = read_hp(screenshot_img, frame_origin=frame_origin)
+    shop_visible = _shop_visible(screenshot_img, frame_origin=frame_origin)
+    window_matches_tft = is_probable_tft_window(get_foreground_window_title())
+    phase, carousel_visible = detect_phase(
+        screenshot_img,
+        stage=stage,
+        timer=timer,
+        gold=gold,
+        level=level,
+        shop_visible=shop_visible,
+        window_matches_tft=window_matches_tft,
+        frame_origin=frame_origin,
+    )
+    round_key = _build_round_key(stage, timer, previous_snapshot, phase=phase, screen_timestamp=timestamp)
+    strong_signal = bool(stage) or timer >= 0 or gold >= 0 or level > 0
+    in_game = strong_signal or (shop_visible and window_matches_tft) or carousel_visible
+
+    return UISnapshot(
+        phase=phase,
+        in_game=in_game,
+        carousel_visible=carousel_visible,
+        stage=stage,
+        round_key=round_key,
+        timer=timer,
+        gold=gold,
+        level=level,
+        hp=hp,
+        screen_timestamp=timestamp,
+    )
+
+
+def capture_ui_snapshot(
+    screenshot_img: np.ndarray,
+    champion_templates: dict[str, np.ndarray],
+    item_templates: dict[str, np.ndarray] | None = None,
+    previous_snapshot: UISnapshot | None = None,
+    frame_origin: tuple[int, int] = (0, 0),
+) -> UISnapshot:
+    """Capture a full game snapshot for strategy and execution."""
+    snapshot = capture_core_snapshot(screenshot_img, previous_snapshot=previous_snapshot, frame_origin=frame_origin)
+    if not snapshot.in_game:
+        return snapshot
+
+    if snapshot.phase != GamePhase.CAROUSEL:
+        snapshot.shop = read_shop(screenshot_img, champion_templates, frame_origin=frame_origin)
+        snapshot.shop_costs = [detect_slot_cost(screenshot_img, idx, frame_origin=frame_origin) for idx in range(5)]
+        snapshot.bench = read_bench(screenshot_img, champion_templates, frame_origin=frame_origin)
+        snapshot.board_units = detect_board_state(screenshot_img, champion_templates, frame_origin=frame_origin)
+        snapshot.board_occupancy = len(snapshot.board_units)
+        snapshot.items = detect_item_bench(screenshot_img, item_templates=item_templates, frame_origin=frame_origin)
+
+        if snapshot.phase == GamePhase.PLANNING and any(snapshot.shop):
+            snapshot.phase = GamePhase.SHOPPING
+        elif snapshot.phase == GamePhase.PLANNING and snapshot.board_units:
+            snapshot.phase = GamePhase.POSITIONING
+
+    return snapshot
+
+
+def _crop_region(
+    image: np.ndarray,
+    center_x: int,
+    center_y: int,
+    half_w: int,
+    half_h: int,
+    frame_origin: tuple[int, int] = (0, 0),
+) -> np.ndarray:
+    center_x, center_y = _to_local_point((center_x, center_y), frame_origin)
+    x1 = max(0, center_x - half_w)
+    y1 = max(0, center_y - half_h)
+    x2 = min(image.shape[1], center_x + half_w)
+    y2 = min(image.shape[0], center_y + half_h)
+    return image[y1:y2, x1:x2]
+
+
+def _load_digit_templates(template_group: str = "default") -> dict[int, np.ndarray]:
+    if template_group in _digit_template_cache:
+        return _digit_template_cache[template_group]
+
+    if template_group == "large":
+        digits_dir = os.path.join("assets", "digits", "large")
+    elif template_group == "small":
+        digits_dir = os.path.join("assets", "digits", "small")
+    else:
+        digits_dir = os.path.join("assets", "digits")
+
+    templates: dict[int, np.ndarray] = {}
+    if not os.path.exists(digits_dir):
+        _digit_template_cache[template_group] = templates
+        return templates
+
+    for digit in range(10):
+        filepath = os.path.join(digits_dir, f"{digit}.png")
+        if not os.path.exists(filepath):
+            continue
+        img = cv2.imread(filepath, cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            continue
+        _threshold, binary = cv2.threshold(img, 128, 255, cv2.THRESH_BINARY)
+        if np.mean(binary == 255) > 0.55:
+            binary = cv2.bitwise_not(binary)
+        templates[digit] = binary
+
+    _digit_template_cache[template_group] = templates
+    return templates
+
+
+def _read_digit_sequence_from_region(
+    screenshot_img: np.ndarray,
+    region: tuple[int, int, int, int],
+    frame_origin: tuple[int, int] = (0, 0),
+    template_group: str = "default",
+) -> list[str]:
+    image = _ensure_bgr(screenshot_img)
+    x, y, w, h = _to_local_region(region, frame_origin)
+    crop = image[y:y + h, x:x + w]
+    if crop.size == 0:
+        return []
+
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    gray = cv2.resize(gray, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+    gray = cv2.GaussianBlur(gray, (3, 3), 0)
+    _threshold, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    if np.mean(binary == 255) > 0.5:
+        binary = cv2.bitwise_not(binary)
+
+    contours, _hierarchy = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return []
+
+    height = binary.shape[0]
+    digit_boxes = []
+    for contour in contours:
+        dx, dy, dw, dh = cv2.boundingRect(contour)
+        if dh < max(8, int(height * 0.28)) or dw < 3:
+            continue
+        digit_boxes.append((dx, dy, dw, dh))
+
+    digit_boxes.sort(key=lambda box: box[0])
+    templates = _load_digit_templates(template_group)
+    if not templates:
+        return []
+
+    digits: list[str] = []
+    for dx, dy, dw, dh in digit_boxes:
+        digit_crop = binary[dy:dy + dh, dx:dx + dw]
+        digit, confidence = _match_digit(digit_crop, templates)
+        if digit >= 0 and confidence >= THRESHOLD_DIGIT_MATCH:
+            digits.append(str(digit))
+
+    return digits
+
+
+def _match_digit(digit_crop: np.ndarray, templates: dict[int, np.ndarray]) -> tuple[int, float]:
+    best_digit = -1
+    best_value = 0.0
+
+    for digit, template in templates.items():
+        resized_template = cv2.resize(
+            template,
+            (digit_crop.shape[1], digit_crop.shape[0]),
+            interpolation=cv2.INTER_NEAREST,
+        )
+        for candidate in (digit_crop, cv2.bitwise_not(digit_crop)):
+            result = cv2.matchTemplate(
+                candidate.astype(np.uint8),
+                resized_template.astype(np.uint8),
+                cv2.TM_CCOEFF_NORMED,
+            )
+            _min_val, max_val, _min_loc, _max_loc = cv2.minMaxLoc(result)
+            if max_val > best_value:
+                best_value = max_val
+                best_digit = digit
+
+    return best_digit, float(best_value)
+
+
+def _digits_to_int(digits: list[str], max_digits: int | None = None) -> int:
+    if not digits:
+        return -1
+    try:
+        if max_digits is None:
+            return int("".join(digits))
+        return int("".join(digits[:max_digits]))
+    except ValueError:
+        return -1
+
+
+def _match_name_in_crop(
+    crop: np.ndarray,
+    templates: dict[str, np.ndarray],
+    scales: tuple[float, ...],
+    threshold: float,
+    method: str = "default",
+) -> tuple[str | None, float]:
+    ranked_scores = _rank_name_matches_in_crop(crop, templates, scales=scales, method=method)
+    if not ranked_scores:
+        return None, 0.0
+
+    best_name, best_value = ranked_scores[0]
+    if best_value < threshold:
+        return None, float(best_value)
+    return best_name, float(best_value)
+
+
+def _region_is_occupied(
+    crop: np.ndarray,
+    min_variance: float,
+    min_saturation: float,
+    min_brightness: float,
+) -> bool:
+    if crop.size == 0:
+        return False
+
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    variance = float(np.var(gray))
+    saturation = float(np.mean(hsv[:, :, 1]))
+    brightness = float(np.mean(hsv[:, :, 2]))
+
+    if brightness < min_brightness:
+        return False
+    if variance >= min_variance:
+        return True
+    return saturation >= min_saturation and variance >= min_variance * 0.6
+
+
+def _estimate_star_level(crop: np.ndarray) -> int:
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    border = np.concatenate(
+        [
+            hsv[:8, :, :].reshape(-1, 3),
+            hsv[-8:, :, :].reshape(-1, 3),
+            hsv[:, :8, :].reshape(-1, 3),
+            hsv[:, -8:, :].reshape(-1, 3),
+        ],
+        axis=0,
+    )
+    gold_ratio = np.mean(
+        (border[:, 0] >= 15)
+        & (border[:, 0] <= 40)
+        & (border[:, 1] >= 70)
+        & (border[:, 2] >= 130)
+    )
+    silver_ratio = np.mean((border[:, 1] <= 40) & (border[:, 2] >= 150))
+
+    if gold_ratio > 0.20:
+        return 3
+    if gold_ratio > 0.10 or silver_ratio > 0.16:
+        return 2
+    return 1
+
+
+def _build_round_key(
+    stage: str,
+    timer: int,
+    previous_snapshot: UISnapshot | None,
+    phase: GamePhase = GamePhase.IDLE,
+    screen_timestamp: float = 0.0,
+) -> str:
+    planning_phases = {GamePhase.PLANNING, GamePhase.SHOPPING, GamePhase.POSITIONING}
+    if stage:
+        if (
+            previous_snapshot is not None
+            and phase in planning_phases
+            and previous_snapshot.is_planning()
+            and previous_snapshot.round_key
+        ):
+            return previous_snapshot.round_key
+        return stage
+
+    if previous_snapshot is not None:
+        if phase in planning_phases:
+            if previous_snapshot.is_planning() and previous_snapshot.round_key:
+                return previous_snapshot.round_key
+            if previous_snapshot.round_key and previous_snapshot.phase in {GamePhase.COMBAT, GamePhase.CAROUSEL}:
+                base_round_key = previous_snapshot.round_key.split(":next", 1)[0]
+                return f"{base_round_key}:next"
+            if screen_timestamp > 0:
+                return f"planning:{int(screen_timestamp)}"
+        if previous_snapshot.round_key:
+            return previous_snapshot.round_key
+
+    if phase in planning_phases and screen_timestamp > 0:
+        return f"planning:{int(screen_timestamp)}"
+    if previous_snapshot is not None:
+        return previous_snapshot.round_key
+    return ""
+
+
+def _shop_visible(screenshot_img: np.ndarray, frame_origin: tuple[int, int] = (0, 0)) -> bool:
+    screenshot_img = _ensure_bgr(screenshot_img)
+    region = get_shop_region()
+    local_region = _to_local_region(
+        (region["left"], region["top"], region["width"], region["height"]),
+        frame_origin,
+    )
+    crop = screenshot_img[
+        local_region[1]:local_region[1] + local_region[3],
+        local_region[0]:local_region[0] + local_region[2],
+    ]
+    if crop.size == 0:
+        return False
+    return float(np.mean(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY))) > 22.0

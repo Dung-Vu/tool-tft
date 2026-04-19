@@ -1,113 +1,150 @@
 """
-TFT Bot — Screen Calibration Tool
+TFT Bot — V5 calibration tool.
 
-Run this ONCE to calibrate all pixel coordinates for your screen.
-The tool will guide you to click on specific screen positions,
-then saves the coordinates to calibration.json.
+Captures all important shop, bench, board, item, and OCR regions into
+calibration.json so board.py can override its defaults automatically.
 
 Usage:
     python calibrate.py
 """
 
+from __future__ import annotations
+
+import ctypes
 import json
-import time
-import keyboard
-import numpy as np
-from mss import mss
-import pyautogui
+import os
+
+
+# Make process DPI-aware so GetCursorPos / GetSystemMetrics return
+# physical pixels (1920x1080) not logical pixels (1536x864 at 125% DPI).
+try:
+    ctypes.windll.shcore.SetProcessDpiAwareness(2)
+except Exception:
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
 
 CALIBRATION_FILE = "calibration.json"
 
 
-def wait_for_click() -> tuple[int, int]:
-    """Wait for user to press ENTER, then capture current mouse position."""
-    input("    → Di chuột tới vị trí rồi nhấn ENTER...")
-    pos = pyautogui.position()
-    print(f"    ✅ Ghi nhận: ({pos.x}, {pos.y})")
-    return (pos.x, pos.y)
+class POINT(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
 
 
-def main():
+def _get_cursor_pos() -> tuple[int, int]:
+    point = POINT()
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(point))
+    return (point.x, point.y)
+
+
+def _wait_for_point(prompt: str, allow_skip: bool = False) -> tuple[int, int] | None:
+    suffix = " (nhap s roi ENTER de bo qua)" if allow_skip else ""
+    response = input(f"    -> {prompt}{suffix} roi nhan ENTER...").strip().lower()
+    if allow_skip and response in {"s", "skip"}:
+        print("    Skip")
+        return None
+    position = _get_cursor_pos()
+    print(f"    OK: {position}")
+    return position
+
+
+def _wait_for_region(label: str, allow_skip: bool = False) -> tuple[int, int, int, int] | None:
+    print(f"\n  [{label}] Chon 2 goc cua vung")
+    top_left = _wait_for_point("dua chuot vao goc TRAI-TREN", allow_skip=allow_skip)
+    if top_left is None:
+        return None
+
+    bottom_right = _wait_for_point("dua chuot vao goc PHAI-DUOI", allow_skip=allow_skip)
+    if bottom_right is None:
+        return None
+
+    x1 = min(top_left[0], bottom_right[0])
+    y1 = min(top_left[1], bottom_right[1])
+    x2 = max(top_left[0], bottom_right[0])
+    y2 = max(top_left[1], bottom_right[1])
+    region = (x1, y1, x2 - x1, y2 - y1)
+    print(f"    Region: {region}")
+    return region
+
+
+def _interpolate_slots(start: tuple[int, int], end: tuple[int, int], count: int) -> list[list[int]]:
+    slots = []
+    for index in range(count):
+        x = int(round(start[0] + (end[0] - start[0]) * index / (count - 1)))
+        y = int(round(start[1] + (end[1] - start[1]) * index / (count - 1)))
+        slots.append([x, y])
+    return slots
+
+
+def main() -> None:
     print("=" * 60)
-    print("TFT Bot — Calibration Tool")
+    print("TFT Bot V5 - Calibration Tool")
     print("=" * 60)
     print()
-    print("Tool nay giup ban dua chuot vao tung vi tri trong game")
-    print("roi nhan ENTER de ghi lai toa do pixel chinh xac.")
-    print()
-    print("!! Mo game TFT o che do Borderless Window 1920x1080 !!")
-    print("!! Vao 1 tran Practice Tool va mo shop truoc khi bat dau !!")
+    print("Tool nay se luu calibration cho phase detection, board, bench va item bench.")
+    print("Mo TFT o 1920x1080 borderless, vao practice tool va mo shop truoc khi bat dau.")
+    print("HP Region la optional. Neu thay HUD mau khong on dinh, ban co the skip.")
     print()
     input("San sang? Nhan ENTER de bat dau...")
-    print()
 
-    calibration = {}
+    calibration: dict[str, object] = {}
 
-    # === SHOP SLOTS ===
-    print("--- SHOP SLOTS (5 slots) ---")
+    print("\n--- SHOP SLOTS (5 slots) ---")
     shop_slots = []
-    for i in range(5):
-        print(f"\n  [Shop Slot {i}] — Di chuot vao GIUA icon tuong slot thu {i+1}")
-        pos = wait_for_click()
-        shop_slots.append(list(pos))
+    for slot_index in range(5):
+        point = _wait_for_point(f"dua chuot vao GIUA shop slot {slot_index + 1}")
+        shop_slots.append([point[0], point[1]])
     calibration["shop_slots"] = shop_slots
 
-    # === BENCH SLOTS ===
     print("\n--- BENCH SLOTS (9 slots) ---")
-    print("  Chi can 2 diem: Bench slot dau va slot cuoi")
-    print("\n  [Bench Slot 0] — Di chuot vao GIUA bench slot DAU TIEN (ben trai)")
-    bench_start = wait_for_click()
-    print("\n  [Bench Slot 8] — Di chuot vao GIUA bench slot CUOI CUNG (ben phai)")
-    bench_end = wait_for_click()
+    bench_start = _wait_for_point("dua chuot vao GIUA bench slot dau tien")
+    bench_end = _wait_for_point("dua chuot vao GIUA bench slot cuoi cung")
+    calibration["bench_slots"] = _interpolate_slots(bench_start, bench_end, 9)
 
-    bench_slots = []
-    for i in range(9):
-        x = int(bench_start[0] + (bench_end[0] - bench_start[0]) * i / 8)
-        y = int(bench_start[1] + (bench_end[1] - bench_start[1]) * i / 8)
-        bench_slots.append([x, y])
-    calibration["bench_slots"] = bench_slots
+    print("\n--- ITEM BENCH SLOTS (10 slots) ---")
+    item_start = _wait_for_point("dua chuot vao GIUA item slot dau tien")
+    item_end = _wait_for_point("dua chuot vao GIUA item slot cuoi cung")
+    calibration["item_bench_slots"] = _interpolate_slots(item_start, item_end, 10)
 
-    # === BOARD HEXES ===
     print("\n--- BOARD HEXES ---")
-    print("  Chi can 2 goc: Hex (0,0) va Hex (3,6)")
-    print("\n  [Board (0,0)] — Hex TRAI-TREN (goc trai, hang sau cung)")
-    board_tl = wait_for_click()
-    print("\n  [Board (3,6)] — Hex PHAI-DUOI (goc phai, hang truoc nhat)")
-    board_br = wait_for_click()
+    board_top_left = _wait_for_point("dua chuot vao GIUA board hex (0,0)")
+    board_bottom_right = _wait_for_point("dua chuot vao GIUA board hex (3,6)")
+    calibration["board_top_left"] = [board_top_left[0], board_top_left[1]]
+    calibration["board_bottom_right"] = [board_bottom_right[0], board_bottom_right[1]]
 
-    calibration["board_top_left"] = list(board_tl)
-    calibration["board_bottom_right"] = list(board_br)
-    calibration["board_rows"] = 4
-    calibration["board_cols"] = 7
+    # Row 3 is offset by half a hex, so the x-span from (0,0) to (3,6)
+    # covers 6.5 hex widths rather than 6.
+    hex_width = (board_bottom_right[0] - board_top_left[0]) / 6.5
+    hex_height = (board_bottom_right[1] - board_top_left[1]) / 3
+    calibration["hex_width"] = round(hex_width, 2)
+    calibration["hex_height"] = round(hex_height, 2)
+    calibration["board_scan_radius"] = int(round(min(hex_width, hex_height) * 0.45))
 
-    # Calculate hex dimensions
-    hex_width = (board_br[0] - board_tl[0]) / 6
-    hex_height = (board_br[1] - board_tl[1]) / 3
-    calibration["hex_width"] = round(hex_width, 1)
-    calibration["hex_height"] = round(hex_height, 1)
+    print("\n--- OCR / UI REGIONS ---")
+    calibration["gold_region"] = list(_wait_for_region("Gold Region"))
+    calibration["level_region"] = list(_wait_for_region("Level Region"))
+    calibration["stage_region"] = list(_wait_for_region("Stage Region"))
+    calibration["round_timer_region"] = list(_wait_for_region("Round Timer Region"))
+    hp_region = _wait_for_region("HP Region (optional)", allow_skip=True)
+    if hp_region is not None:
+        calibration["hp_region"] = list(hp_region)
+    calibration["carousel_center_region"] = list(_wait_for_region("Carousel Center Region"))
 
-    # === GOLD REGION ===
-    print("\n--- GOLD DISPLAY ---")
-    print("\n  [Gold] — Di chuot vao GIUA so vang hien thi")
-    gold_pos = wait_for_click()
-    calibration["gold_region"] = [gold_pos[0] - 30, gold_pos[1] - 15, 60, 30]
+    screen_width = ctypes.windll.user32.GetSystemMetrics(0)
+    screen_height = ctypes.windll.user32.GetSystemMetrics(1)
+    calibration["resolution"] = [screen_width, screen_height]
 
-    # === RESOLUTION ===
-    calibration["resolution"] = [1920, 1080]
-
-    # === SAVE ===
-    with open(CALIBRATION_FILE, "w", encoding="utf-8") as f:
-        json.dump(calibration, f, indent=2, ensure_ascii=False)
+    with open(CALIBRATION_FILE, "w", encoding="utf-8") as handle:
+        json.dump(calibration, handle, indent=2, ensure_ascii=False)
 
     print()
     print("=" * 60)
-    print(f"Luu thanh cong: {CALIBRATION_FILE}")
+    print(f"Luu thanh cong: {os.path.abspath(CALIBRATION_FILE)}")
     print("=" * 60)
+    print(json.dumps(calibration, indent=2, ensure_ascii=False))
     print()
-    print("Noi dung:")
-    print(json.dumps(calibration, indent=2))
-    print()
-    print("Gio ban co the chay: python main.py")
+    print("Restart bot sau khi calibrate de board.py nap ROI moi.")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,9 @@
+# TFT Set 16 Champion Pool (Reference Only)
+# Removed from active config - kept for historical reference
+
+# 1-cost: Anivia, Blitzcrank, Briar, Caitlyn, Illaoi, JarvanIV, Jhin, KogMaw, Lulu, Qiyana, Rumble, Shen, Sona, Viego
+# 2-cost: Aphelios, Ashe, Bard, ChoGath, Ekko, Graves, Neeko, Orianna, Poppy, RekSai, Sion, Teemo, Tristana, Tryndamere, TwistedFate, Vi, XinZhao, Yasuo, Yorick
+# 3-cost: Ahri, Darius, Draven, DrMundo, Gangplank, Gwen, Jinx, Kennen, KobukoYuumi, LeBlanc, Leona, Loris, Malzahar, Milio, Nautilus, Sejuani, Vayne, Zoe
+# 4-cost: Ambessa, BelVeth, Braum, Diana, Fizz, Garen, KaiSa, Kalista, Lissandra, Lux, MissFortune, Nasus, Nidalee, Renekton, RiftHerald, Seraphine, Singed, Skarner, Swain, Taric, Veigar, Warwick, Wukong, Yone, Yunara
+# 5-cost: Aatrox, Annie, Azir, Fiddlesticks, Galio, Kindred, LucianSenna, Mel, Ornn, Sett, Shyvana, TahmKench, THex, Thresh, Volibear, Xerath, Ziggs, Zilean
+# 7-cost: AurelionSol, BaronNashor, Brock, Ryze, Sylas, Tibbers, Zaahen

@@ -1,0 +1,23 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python:*)",
+      "Bash(claude --version)",
+      "Bash(npm list:*)",
+      "Bash(npm update:*)",
+      "Skill(update-config)",
+      "WebSearch",
+      "Bash(powershell.exe -ExecutionPolicy Bypass -File ./create-daily-memory.ps1)",
+      "Bash(schtasks *)",
+      "Bash(powershell.exe *)",
+      "WebFetch(domain:hextechdocs.readthedocs.io)",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:www.mingweisamuel.com)",
+      "Bash(pip install *)",
+      "Bash(ls -la __pycache__/item_data*.pyc)",
+      "Bash(claude mcp *)"
+    ]
+  },
+  "outputStyle": "default",
+  "prefersReducedMotion": true
+}

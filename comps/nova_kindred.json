@@ -1,0 +1,102 @@
+{
+    "name": "N.O.V.A. Kindred",
+    "description": "S-tier. Kindred carry với N.O.V.A. trait. Fast 9. Top 4 66.3%, TB 3.58. Reroll Kindred.",
+    "tier": "S",
+    "champions": [
+        "Kindred",
+        "KaiSa",
+        "Jinx",
+        "Vex",
+        "Corki",
+        "Morgana",
+        "Nunu",
+        "Rammus",
+        "Zed"
+    ],
+    "carry": "Kindred",
+    "board_positions": {
+        "Kindred": [
+            4,
+            1
+        ],
+        "Jinx": [
+            3,
+            5
+        ],
+        "Vex": [
+            3,
+            4
+        ],
+        "Corki": [
+            3,
+            3
+        ],
+        "Morgana": [
+            4,
+            6
+        ],
+        "Nunu": [
+            5,
+            3
+        ],
+        "Rammus": [
+            5,
+            2
+        ],
+        "Zed": [
+            3,
+            6
+        ],
+        "KaiSa": [
+            3,
+            2
+        ]
+    },
+    "level_targets": {
+        "stage_2": 4,
+        "stage_3": 5,
+        "stage_4": 7,
+        "stage_5": 9
+    },
+    "reroll_at_level": 7,
+    "economy": {
+        "strategy": "slow_roll",
+        "interest_floor": 50,
+        "panic_hp": 40,
+        "roll_down_to": 30,
+        "slow_roll_level": 7
+    },
+    "opener_units": [
+        "Kindred",
+        "Vex",
+        "Morgana"
+    ],
+    "positioning": {
+        "default_mode": "adaptive",
+        "anti_assassin": true,
+        "anti_shroud": true
+    },
+    "item_priority": {
+        "Kindred": [
+            "InfinityEdge",
+            "GiantSlayer",
+            "LastWhisper"
+        ],
+        "Vex": [
+            "ArchangelsStaff",
+            "Morellonomicon"
+        ],
+        "Kaisa": [
+            "SpearOfShojin",
+            "GuinsoosRageblade",
+            "InfinityEdge"
+        ]
+    },
+    "carousel_priority": [
+        "BFSword",
+        "RecurveBow",
+        "SparringGloves",
+        "NegatronCloak"
+    ],
+    "notes": "Slow roll at level 7 for Kindred 3*. N.O.V.A. units provide good frontline. Position Kindred safe."
+}

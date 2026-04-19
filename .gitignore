@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 debug_frames/
+logs/
 *.egg-info/
 .env
 calibration.json

@@ -1,0 +1,60 @@
+{
+    "name": "KaiSa Fast 8",
+    "description": "Fast 8 AD flex that prefers bow sword openings and four-cost carries.",
+    "tier": "A",
+    "champions": [
+        "JarvanIV",
+        "Garen",
+        "Taric",
+        "Braum",
+        "KaiSa",
+        "Kalista",
+        "Seraphine",
+        "Galio"
+    ],
+    "carry": "KaiSa",
+    "board_positions": {
+        "JarvanIV": [0, 1],
+        "Garen": [0, 3],
+        "Taric": [0, 5],
+        "Braum": [1, 2],
+        "KaiSa": [3, 3],
+        "Kalista": [3, 5],
+        "Seraphine": [3, 1],
+        "Galio": [1, 4]
+    },
+    "level_targets": {
+        "stage_2": 4,
+        "stage_3": 6,
+        "stage_4": 8,
+        "stage_5": 9
+    },
+    "reroll_at_level": 0,
+    "economy": {
+        "strategy": "fast_8",
+        "interest_floor": 50,
+        "panic_hp": 32,
+        "roll_down_to": 20,
+        "slow_roll_level": 8
+    },
+    "opener_units": ["JarvanIV", "Garen", "Taric", "Kalista"],
+    "min_pivot_stage": "3-1",
+    "max_pivot_stage": "5-1",
+    "positioning": {
+        "default_mode": "adaptive",
+        "anti_assassin": true,
+        "anti_shroud": true
+    },
+    "item_priority": {
+        "KaiSa": ["GuinsoosRageblade", "GiantSlayer", "LastWhisper"],
+        "Kalista": ["InfinityEdge", "LastWhisper", "GiantSlayer"],
+        "Taric": ["GargoyleStoneplate", "SunfireCape"]
+    },
+    "carousel_priority": [
+        "RecurveBow",
+        "BFSword",
+        "SparringGloves",
+        "NegatronCloak"
+    ],
+    "notes": "Preserve economy and cap on level 8 around KaiSa and Kalista backline."
+}

@@ -1,0 +1,60 @@
+{
+    "name": "Miss Fortune Fast 9",
+    "description": "Late-game AD cap board that leans on sword bow openings and upgrades into a high-cost backline.",
+    "tier": "A",
+    "champions": [
+        "JarvanIV",
+        "Garen",
+        "Taric",
+        "Braum",
+        "MissFortune",
+        "KaiSa",
+        "Galio",
+        "Ornn"
+    ],
+    "carry": "MissFortune",
+    "board_positions": {
+        "JarvanIV": [0, 1],
+        "Garen": [0, 3],
+        "Taric": [0, 5],
+        "Braum": [1, 2],
+        "MissFortune": [3, 3],
+        "KaiSa": [3, 5],
+        "Galio": [1, 4],
+        "Ornn": [1, 0]
+    },
+    "level_targets": {
+        "stage_2": 4,
+        "stage_3": 6,
+        "stage_4": 8,
+        "stage_5": 9
+    },
+    "reroll_at_level": 0,
+    "economy": {
+        "strategy": "fast_9",
+        "interest_floor": 50,
+        "panic_hp": 28,
+        "roll_down_to": 18,
+        "slow_roll_level": 9
+    },
+    "opener_units": ["JarvanIV", "Garen", "Taric", "KaiSa"],
+    "min_pivot_stage": "3-5",
+    "max_pivot_stage": "5-5",
+    "positioning": {
+        "default_mode": "adaptive",
+        "anti_assassin": true,
+        "anti_shroud": true
+    },
+    "item_priority": {
+        "MissFortune": ["InfinityEdge", "SpearOfShojin", "GiantSlayer"],
+        "KaiSa": ["GuinsoosRageblade", "LastWhisper", "GiantSlayer"],
+        "Taric": ["GargoyleStoneplate", "SunfireCape"]
+    },
+    "carousel_priority": [
+        "BFSword",
+        "RecurveBow",
+        "Tear",
+        "SparringGloves"
+    ],
+    "notes": "Preserve HP early, cap on 9, and pivot when AD components and upgraded frontline line up."
+}

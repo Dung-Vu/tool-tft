@@ -16,8 +16,8 @@ Resolution: 1920x1080 (Borderless Windowed)
 
 import ctypes
 import ctypes.wintypes
-import random
 import math
+import random
 import time
 import keyboard
 
@@ -37,6 +37,11 @@ KEYEVENTF_KEYUP = 0x0002
 
 SCREEN_W = 65535  # SendInput uses normalized 0-65535 coords
 SCREEN_H = 65535
+MAX_ACTION_LOG_ENTRIES = 200
+
+_dry_run_enabled = False
+_dry_run_verbose = True
+_action_log: list[str] = []
 
 
 class MouseInput(ctypes.Structure):
@@ -72,6 +77,40 @@ class Input(ctypes.Structure):
         ("type", ctypes.c_ulong),
         ("union", InputUnion),
     ]
+
+
+def set_dry_run(enabled: bool, verbose: bool = True) -> None:
+    """Enable or disable dry-run mode for all input actions."""
+    global _dry_run_enabled, _dry_run_verbose
+    _dry_run_enabled = bool(enabled)
+    _dry_run_verbose = bool(verbose)
+
+
+def is_dry_run() -> bool:
+    return _dry_run_enabled
+
+
+def get_action_log() -> list[str]:
+    return list(_action_log)
+
+
+def clear_action_log() -> None:
+    _action_log.clear()
+
+
+def _record_action(action: str) -> None:
+    _action_log.append(action)
+    if len(_action_log) > MAX_ACTION_LOG_ENTRIES:
+        del _action_log[:-MAX_ACTION_LOG_ENTRIES]
+    if _dry_run_verbose:
+        print(f"    [DRY-RUN] {action}")
+
+
+def _should_skip_input(action: str) -> bool:
+    if not _dry_run_enabled:
+        return False
+    _record_action(action)
+    return True
 
 
 def _send_input(input_struct: Input) -> None:
@@ -247,6 +286,8 @@ def _human_delay(min_ms: int = 80, max_ms: int = 300) -> None:
 def move_to(x: int, y: int) -> None:
     """Move mouse to (x, y) using Bézier curve with human-like timing."""
     _check_killswitch()
+    if _should_skip_input(f"move_to ({x}, {y})"):
+        return
 
     current = _get_cursor_pos()
     target_x = x + random.randint(-3, 3)
@@ -259,6 +300,7 @@ def move_to(x: int, y: int) -> None:
         abs_x, abs_y = _pixel_to_absolute(target_x, target_y)
         inp = Input()
         inp.type = INPUT_MOUSE
+        inp.union.mi = MouseInput()  # Initialize union to avoid undefined behavior
         inp.union.mi.dx = abs_x
         inp.union.mi.dy = abs_y
         inp.union.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE
@@ -279,6 +321,7 @@ def move_to(x: int, y: int) -> None:
         abs_x, abs_y = _pixel_to_absolute(point[0], point[1])
         inp = Input()
         inp.type = INPUT_MOUSE
+        inp.union.mi = MouseInput()  # Initialize union to avoid undefined behavior
         inp.union.mi.dx = abs_x
         inp.union.mi.dy = abs_y
         inp.union.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE
@@ -291,6 +334,8 @@ def click(x: int, y: int) -> None:
     _check_killswitch()
     global _action_count
     _action_count += 1
+    if _should_skip_input(f"click ({x}, {y})"):
+        return
 
     # 2% chance of slight miss-click then correction
     if random.random() < 0.02:
@@ -308,6 +353,7 @@ def click(x: int, y: int) -> None:
     # Mouse down
     inp = Input()
     inp.type = INPUT_MOUSE
+    inp.union.mi = MouseInput()  # Initialize union
     inp.union.mi.dwFlags = MOUSEEVENTF_LEFTDOWN
     _send_input(inp)
 
@@ -316,6 +362,7 @@ def click(x: int, y: int) -> None:
     # Mouse up
     inp = Input()
     inp.type = INPUT_MOUSE
+    inp.union.mi = MouseInput()  # Initialize union
     inp.union.mi.dwFlags = MOUSEEVENTF_LEFTUP
     _send_input(inp)
 
@@ -325,17 +372,21 @@ def click(x: int, y: int) -> None:
 def right_click(x: int, y: int) -> None:
     """Move to (x, y) then right-click."""
     _check_killswitch()
+    if _should_skip_input(f"right_click ({x}, {y})"):
+        return
     move_to(x, y)
     _human_delay(30, 100)
 
     inp = Input()
     inp.type = INPUT_MOUSE
+    inp.union.mi = MouseInput()  # Initialize union
     inp.union.mi.dwFlags = MOUSEEVENTF_RIGHTDOWN
     _send_input(inp)
     _human_delay(20, 60)
 
     inp = Input()
     inp.type = INPUT_MOUSE
+    inp.union.mi = MouseInput()  # Initialize union
     inp.union.mi.dwFlags = MOUSEEVENTF_RIGHTUP
     _send_input(inp)
     _human_delay(50, 150)
@@ -344,6 +395,8 @@ def right_click(x: int, y: int) -> None:
 def drag(from_x: int, from_y: int, to_x: int, to_y: int) -> None:
     """Click-and-drag using Bézier curve movement."""
     _check_killswitch()
+    if _should_skip_input(f"drag ({from_x}, {from_y}) -> ({to_x}, {to_y})"):
+        return
 
     move_to(from_x, from_y)
     _human_delay(60, 150)
@@ -351,6 +404,7 @@ def drag(from_x: int, from_y: int, to_x: int, to_y: int) -> None:
     # Mouse down
     inp = Input()
     inp.type = INPUT_MOUSE
+    inp.union.mi = MouseInput()  # Initialize union
     inp.union.mi.dwFlags = MOUSEEVENTF_LEFTDOWN
     _send_input(inp)
     _human_delay(40, 100)
@@ -362,6 +416,7 @@ def drag(from_x: int, from_y: int, to_x: int, to_y: int) -> None:
     # Mouse up
     inp = Input()
     inp.type = INPUT_MOUSE
+    inp.union.mi = MouseInput()  # Initialize union
     inp.union.mi.dwFlags = MOUSEEVENTF_LEFTUP
     _send_input(inp)
 
@@ -382,12 +437,15 @@ def press_key(key: str) -> None:
     vk = vk_map.get(key.lower(), 0)
     if vk == 0:
         return
+    if _should_skip_input(f"press_key {key.lower()}"):
+        return
 
     _human_delay(20, 80)
 
     # Key down
     inp = Input()
     inp.type = INPUT_KEYBOARD
+    inp.union.ki = KeybdInput()  # Initialize union
     inp.union.ki.wVk = vk
     _send_input(inp)
 
@@ -396,6 +454,7 @@ def press_key(key: str) -> None:
     # Key up
     inp = Input()
     inp.type = INPUT_KEYBOARD
+    inp.union.ki = KeybdInput()  # Initialize union
     inp.union.ki.wVk = vk
     inp.union.ki.dwFlags = KEYEVENTF_KEYUP
     _send_input(inp)
@@ -411,3 +470,60 @@ def buy_xp() -> None:
 def refresh_shop() -> None:
     """Press D to reroll shop (costs 2 gold)."""
     press_key("d")
+
+
+def hold_mouse(x: int, y: int, duration: float = 0.5) -> None:
+    """Move to (x, y) and hold left mouse button for specified duration.
+
+    Useful for drag operations that need sustained hold.
+
+    Args:
+        x: Target X coordinate
+        y: Target Y coordinate
+        duration: How long to hold the mouse button in seconds
+    """
+    _check_killswitch()
+    if _should_skip_input(f"hold_mouse ({x}, {y}, {duration}s)"):
+        return
+
+    move_to(x, y)
+    _human_delay(30, 100)
+
+    # Mouse down
+    inp = Input()
+    inp.type = INPUT_MOUSE
+    inp.union.mi = MouseInput()
+    inp.union.mi.dwFlags = MOUSEEVENTF_LEFTDOWN
+    _send_input(inp)
+
+    # Hold for duration
+    time.sleep(duration)
+
+    # Mouse up
+    inp = Input()
+    inp.type = INPUT_MOUSE
+    inp.union.mi = MouseInput()
+    inp.union.mi.dwFlags = MOUSEEVENTF_LEFTUP
+    _send_input(inp)
+
+    _human_delay(50, 150)
+
+
+# Module public API
+__all__ = [
+    "set_dry_run",
+    "is_dry_run",
+    "get_action_log",
+    "clear_action_log",
+    "move_to",
+    "click",
+    "right_click",
+    "drag",
+    "hold_mouse",
+    "press_key",
+    "buy_xp",
+    "refresh_shop",
+    "check_session_limits",
+    "increment_game_count",
+    "reset_session",
+]

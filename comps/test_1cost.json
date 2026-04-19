@@ -1,0 +1,35 @@
+{
+    "name": "Test 1-Cost Only",
+    "description": "Test comp with only 1-cost champions",
+    "tier": "B",
+    "champions": [
+        "Teemo",
+        "Poppy",
+        "Leona",
+        "Caitlyn",
+        "Aatrox"
+    ],
+    "carry": "Teemo",
+    "board_positions": {
+        "Teemo": [3, 3],
+        "Poppy": [3, 1],
+        "Leona": [3, 5],
+        "Caitlyn": [2, 2],
+        "Aatrox": [2, 4]
+    },
+    "level_targets": {},
+    "reroll_at_level": 0,
+    "economy": {
+        "strategy": "fast_8",
+        "interest_floor": 10
+    },
+    "opener_units": ["Teemo", "Poppy", "Leona"],
+    "positioning": {
+        "default_mode": "default"
+    },
+    "item_priority": {
+        "Teemo": []
+    },
+    "carousel_priority": [],
+    "notes": "Test comp - only 1-cost champions for easy testing"
+}

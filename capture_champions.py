@@ -17,16 +17,11 @@ import os
 import numpy as np
 from mss import mss
 
-# Shop slot crop regions (1920x1080) — these are the icon areas within each slot
-SHOP_CROP_REGIONS = [
-    (535, 1005, 120, 80),   # Slot 0: (x, y, width, height)
-    (680, 1005, 120, 80),   # Slot 1
-    (825, 1005, 120, 80),   # Slot 2
-    (970, 1005, 120, 80),   # Slot 3
-    (1115, 1005, 120, 80),  # Slot 4
-]
+import board as brd
 
 OUTPUT_DIR = "assets/champions"
+CROP_HALF_W = 60
+CROP_HALF_H = 40
 
 
 def main():
@@ -70,8 +65,12 @@ def main():
 
                 print("\n📸 Đã chụp shop! Đang cắt 5 slots...")
 
-                for i, (cx, cy, cw, ch) in enumerate(SHOP_CROP_REGIONS):
-                    crop = screenshot_bgr[cy:cy+ch, cx:cx+cw]
+                for i, (slot_x, slot_y) in enumerate(brd.SHOP_SLOTS):
+                    x1 = max(0, slot_x - CROP_HALF_W)
+                    y1 = max(0, slot_y - CROP_HALF_H)
+                    x2 = min(screenshot_bgr.shape[1], slot_x + CROP_HALF_W)
+                    y2 = min(screenshot_bgr.shape[0], slot_y + CROP_HALF_H)
+                    crop = screenshot_bgr[y1:y2, x1:x2]
 
                     # Show the crop in a window
                     window_name = f"Slot {i}"

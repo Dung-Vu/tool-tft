@@ -1,0 +1,60 @@
+{
+    "name": "Seraphine AP Flex",
+    "description": "AP fast-8 shell that values rod tear starts and pivots into capped backline.",
+    "tier": "A",
+    "champions": [
+        "Swain",
+        "Taric",
+        "Galio",
+        "Seraphine",
+        "Lissandra",
+        "Lux",
+        "Annie",
+        "Ziggs"
+    ],
+    "carry": "Seraphine",
+    "board_positions": {
+        "Swain": [0, 2],
+        "Taric": [0, 4],
+        "Galio": [1, 3],
+        "Seraphine": [3, 3],
+        "Lissandra": [3, 5],
+        "Lux": [3, 1],
+        "Annie": [1, 5],
+        "Ziggs": [3, 6]
+    },
+    "level_targets": {
+        "stage_2": 4,
+        "stage_3": 6,
+        "stage_4": 8,
+        "stage_5": 9
+    },
+    "reroll_at_level": 0,
+    "economy": {
+        "strategy": "fast_8",
+        "interest_floor": 50,
+        "panic_hp": 35,
+        "roll_down_to": 20,
+        "slow_roll_level": 8
+    },
+    "opener_units": ["Swain", "Taric", "Seraphine", "Lux"],
+    "min_pivot_stage": "3-1",
+    "max_pivot_stage": "5-1",
+    "positioning": {
+        "default_mode": "adaptive",
+        "anti_assassin": true,
+        "anti_shroud": true
+    },
+    "item_priority": {
+        "Seraphine": ["ArchangelsStaff", "IonicSpark", "Morellonomicon"],
+        "Lissandra": ["IonicSpark", "ArchangelsStaff", "Morellonomicon"],
+        "Taric": ["GargoyleStoneplate", "SunfireCape"]
+    },
+    "carousel_priority": [
+        "NeedlesslyLargeRod",
+        "Tear",
+        "GiantsBelt",
+        "NegatronCloak"
+    ],
+    "notes": "AP flex shell for rod tear starts with Seraphine primary item holder."
+}

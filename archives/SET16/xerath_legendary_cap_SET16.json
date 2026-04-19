@@ -1,0 +1,60 @@
+{
+    "name": "Xerath Legendary Cap",
+    "description": "AP late-game board that upgrades into expensive utility and top-end spellcasting carries.",
+    "tier": "S",
+    "champions": [
+        "Taric",
+        "Swain",
+        "Galio",
+        "Seraphine",
+        "Lux",
+        "Annie",
+        "Xerath",
+        "Ornn"
+    ],
+    "carry": "Xerath",
+    "board_positions": {
+        "Taric": [0, 2],
+        "Swain": [0, 4],
+        "Galio": [1, 3],
+        "Seraphine": [3, 1],
+        "Lux": [3, 5],
+        "Annie": [1, 5],
+        "Xerath": [3, 3],
+        "Ornn": [1, 0]
+    },
+    "level_targets": {
+        "stage_2": 4,
+        "stage_3": 6,
+        "stage_4": 8,
+        "stage_5": 9
+    },
+    "reroll_at_level": 0,
+    "economy": {
+        "strategy": "fast_9",
+        "interest_floor": 50,
+        "panic_hp": 26,
+        "roll_down_to": 20,
+        "slow_roll_level": 9
+    },
+    "opener_units": ["Taric", "Swain", "Seraphine", "Lux"],
+    "min_pivot_stage": "4-1",
+    "max_pivot_stage": "6-1",
+    "positioning": {
+        "default_mode": "adaptive",
+        "anti_assassin": true,
+        "anti_shroud": true
+    },
+    "item_priority": {
+        "Xerath": ["IonicSpark", "ArchangelsStaff", "SpearOfShojin"],
+        "Seraphine": ["Morellonomicon", "IonicSpark"],
+        "Taric": ["GargoyleStoneplate", "SunfireCape"]
+    },
+    "carousel_priority": [
+        "NeedlesslyLargeRod",
+        "Tear",
+        "GiantsBelt",
+        "NegatronCloak"
+    ],
+    "notes": "Only pivot when AP components and economy both point toward a capped level-9 board."
+}

@@ -1,0 +1,103 @@
+{
+    "name": "N.O.V.A. Graves",
+    "description": "S-tier. Graves carry với N.O.V.A. trait. Fast 10. Top 4 70.7%, TB 3.26. ADC comp mạnh.",
+    "tier": "S",
+    "champions": [
+        "Graves",
+        "Kindred",
+        "KaiSa",
+        "Jinx",
+        "Corki",
+        "MissFortune",
+        "Nunu",
+        "Ornn",
+        "Rammus"
+    ],
+    "carry": "Graves",
+    "board_positions": {
+        "Graves": [
+            4,
+            1
+        ],
+        "Kindred": [
+            4,
+            6
+        ],
+        "Jinx": [
+            3,
+            5
+        ],
+        "Corki": [
+            3,
+            3
+        ],
+        "MissFortune": [
+            3,
+            4
+        ],
+        "Nunu": [
+            5,
+            3
+        ],
+        "Ornn": [
+            5,
+            2
+        ],
+        "Rammus": [
+            5,
+            4
+        ],
+        "KaiSa": [
+            3,
+            2
+        ]
+    },
+    "level_targets": {
+        "stage_2": 4,
+        "stage_3": 6,
+        "stage_4": 8,
+        "stage_5": 10
+    },
+    "reroll_at_level": 0,
+    "economy": {
+        "strategy": "fast_10",
+        "interest_floor": 50,
+        "panic_hp": 40,
+        "roll_down_to": 30,
+        "slow_roll_level": 10
+    },
+    "opener_units": [
+        "Jinx",
+        "KaiSa",
+        "Corki"
+    ],
+    "positioning": {
+        "default_mode": "spread",
+        "anti_assassin": true,
+        "anti_shroud": true
+    },
+    "item_priority": {
+        "Graves": [
+            "InfinityEdge",
+            "LastWhisper",
+            "GiantSlayer"
+        ],
+        "Jinx": [
+            "GiantSlayer",
+            "GuinsoosRageblade",
+            "SpearOfShojin"
+        ],
+        "Kaisa": [
+            "SpearOfShojin",
+            "GuinsoosRageblade",
+            "InfinityEdge"
+        ]
+    },
+    "carousel_priority": [
+        "RecurveBow",
+        "BFSword",
+        "SparringGloves",
+        "NeedlesslyLargeRod"
+    ],
+    "notes": "Fast 10. Roll at 8-9 for Graves 2* and N.O.V.A. units. Position carries safe from assassins."
+}

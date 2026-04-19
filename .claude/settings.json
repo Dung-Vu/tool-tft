@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(rm -f d:/tool-tft/.mcp.json)",
+      "Bash(ln -s ~/.claude/.mcp.json d:/tool-tft/.mcp.json)"
+    ]
+  }
+}

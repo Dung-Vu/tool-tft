@@ -1,0 +1,60 @@
+{
+    "name": "Vayne Reroll",
+    "description": "Level-7 slow-roll line that values bow glove starts and stabilizes around a 3-cost backline.",
+    "tier": "A",
+    "champions": [
+        "Shen",
+        "Yasuo",
+        "Ekko",
+        "Leona",
+        "Vayne",
+        "Jinx",
+        "Kindred",
+        "Sejuani"
+    ],
+    "carry": "Vayne",
+    "board_positions": {
+        "Shen": [0, 1],
+        "Yasuo": [0, 4],
+        "Ekko": [1, 2],
+        "Leona": [0, 6],
+        "Vayne": [3, 3],
+        "Jinx": [3, 5],
+        "Kindred": [3, 1],
+        "Sejuani": [1, 5]
+    },
+    "level_targets": {
+        "stage_2": 4,
+        "stage_3": 6,
+        "stage_4": 7,
+        "stage_5": 8
+    },
+    "reroll_at_level": 7,
+    "economy": {
+        "strategy": "slow_roll_lv7",
+        "interest_floor": 50,
+        "panic_hp": 36,
+        "roll_down_to": 50,
+        "slow_roll_level": 7
+    },
+    "opener_units": ["Shen", "Yasuo", "Vayne", "Jinx"],
+    "min_pivot_stage": "2-3",
+    "max_pivot_stage": "4-3",
+    "positioning": {
+        "default_mode": "adaptive",
+        "anti_assassin": true,
+        "anti_shroud": true
+    },
+    "item_priority": {
+        "Vayne": ["InfinityEdge", "LastWhisper", "GuinsoosRageblade"],
+        "Jinx": ["GiantSlayer", "InfinityEdge"],
+        "Leona": ["SunfireCape", "GargoyleStoneplate"]
+    },
+    "carousel_priority": [
+        "RecurveBow",
+        "SparringGloves",
+        "BFSword",
+        "ChainVest"
+    ],
+    "notes": "Slow roll on 7 if Vayne pairs and AD components arrive early enough."
+}

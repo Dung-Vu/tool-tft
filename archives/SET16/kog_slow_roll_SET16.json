@@ -1,0 +1,60 @@
+{
+    "name": "Kog Slow Roll",
+    "description": "1-cost reroll board around KogMaw with cheap frontline and support.",
+    "tier": "S",
+    "champions": [
+        "Blitzcrank",
+        "Poppy",
+        "Lulu",
+        "KogMaw",
+        "Tristana",
+        "Rumble",
+        "Jinx",
+        "Veigar"
+    ],
+    "carry": "KogMaw",
+    "board_positions": {
+        "Blitzcrank": [0, 2],
+        "Poppy": [0, 4],
+        "Lulu": [3, 0],
+        "KogMaw": [3, 3],
+        "Tristana": [3, 5],
+        "Rumble": [1, 3],
+        "Jinx": [3, 6],
+        "Veigar": [3, 1]
+    },
+    "level_targets": {
+        "stage_2": 4,
+        "stage_3": 5,
+        "stage_4": 6,
+        "stage_5": 8
+    },
+    "reroll_at_level": 5,
+    "economy": {
+        "strategy": "slow_roll_lv5",
+        "interest_floor": 50,
+        "panic_hp": 40,
+        "roll_down_to": 50,
+        "slow_roll_level": 5
+    },
+    "opener_units": ["Blitzcrank", "Poppy", "Lulu", "KogMaw"],
+    "min_pivot_stage": "2-1",
+    "max_pivot_stage": "3-6",
+    "positioning": {
+        "default_mode": "adaptive",
+        "anti_assassin": true,
+        "anti_shroud": true
+    },
+    "item_priority": {
+        "KogMaw": ["GuinsoosRageblade", "GiantSlayer", "LastWhisper"],
+        "Poppy": ["SunfireCape", "GargoyleStoneplate"],
+        "Veigar": ["ArchangelsStaff", "IonicSpark"]
+    },
+    "carousel_priority": [
+        "RecurveBow",
+        "BFSword",
+        "SparringGloves",
+        "NeedlesslyLargeRod"
+    ],
+    "notes": "Slow roll at level 5 for KogMaw copies, then stabilize and level later."
+}

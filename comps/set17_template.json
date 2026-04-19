@@ -1,0 +1,60 @@
+{
+    "name": "Set 17 Comp Template",
+    "description": "TEMPLATE - Điền thông tin đội hình Set 17 mới vào đây",
+    "tier": "S",
+    "champions": [
+        "Champion1",
+        "Champion2",
+        "Champion3",
+        "Champion4",
+        "Champion5",
+        "Champion6",
+        "Champion7",
+        "Champion8"
+    ],
+    "carry": "Champion1",
+    "board_positions": {
+        "Champion1": [3, 3],
+        "Champion2": [3, 4],
+        "Champion3": [3, 2],
+        "Champion4": [3, 1],
+        "Champion5": [0, 3],
+        "Champion6": [0, 2],
+        "Champion7": [1, 4],
+        "Champion8": [0, 4]
+    },
+    "level_targets": {
+        "stage_2": 4,
+        "stage_3": 5,
+        "stage_4": 7,
+        "stage_5": 8
+    },
+    "reroll_at_level": 0,
+    "economy": {
+        "strategy": "fast_8",
+        "interest_floor": 50,
+        "panic_hp": 35,
+        "roll_down_to": 20,
+        "slow_roll_level": 7
+    },
+    "opener_units": ["Champion1", "Champion2", "Champion3"],
+    "min_pivot_stage": "2-1",
+    "max_pivot_stage": "4-2",
+    "positioning": {
+        "default_mode": "adaptive",
+        "anti_assassin": true,
+        "anti_shroud": true
+    },
+    "item_priority": {
+        "Champion1": ["InfinityEdge", "GiantSlayer", "LastWhisper"],
+        "Champion2": ["ArchangelsStaff", "Morellonomicon"]
+    },
+    "carousel_priority": [
+        "RecurveBow",
+        "BFSword",
+        "SparringGloves",
+        "NeedlesslyLargeRod",
+        "Tear"
+    ],
+    "notes": "TEMPLATE: Thay đổi champions, items, và positioning theo đội hình Set 17 thực tế"
+}

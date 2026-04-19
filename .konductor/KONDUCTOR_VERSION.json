@@ -1,0 +1,20 @@
+{
+    "version": "1.0.0",
+    "installed_date": "2026-04-19",
+    "konductor_workflow_version": "0.2.10",
+    "structure": {
+        "konductor_md": "KONDUCTOR.md",
+        "check_in": "docs/CHECK_IN.md",
+        "memory_folder": ".konductor/memory/",
+        "memory_files": [
+            "KONDUCTOR_MEMORY.md",
+            "KONDUCTOR_VISION_ROADMAP.md",
+            "KONDUCTOR_ADR_HISTORY.md"
+        ]
+    },
+    "workflow": {
+        "metacognitive_loop": 9,
+        "token_optimization": "caveman",
+        "guardrails_enabled": true
+    }
+}
