@@ -11,7 +11,7 @@ from typing import Optional
 import cv2
 import numpy as np
 
-from vision_v2.types import UIRegions
+from vision_v2.models import UIRegions
 
 
 def detect_ui_regions(screenshot: np.ndarray) -> UIRegions:

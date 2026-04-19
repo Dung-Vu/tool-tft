@@ -4,7 +4,7 @@ Vision V2 - Computer Vision Module cho TFT Bot V5
 OCR-first approach, hỗ trợ đa ngôn ngữ, confidence scoring.
 """
 
-from vision_v2.types import (
+from vision_v2.models import (
     DetectionResult,
     ChampionDetection,
     ItemDetection,
