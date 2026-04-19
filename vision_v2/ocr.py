@@ -70,7 +70,7 @@ class OCREngine:
             )
     
     @property
-    def ocr(self) -> PaddleOCR:
+    def _paddle_ocr(self) -> PaddleOCR:
         """Lazy-load PaddleOCR instance."""
         if self._ocr is None:
             self._ocr = PaddleOCR(
@@ -80,19 +80,19 @@ class OCREngine:
                 show_log=self.show_log,
             )
         return self._ocr
-    
-    def ocr(self, img: np.ndarray) -> list[OCRResult]:
+
+    def run_ocr(self, img: np.ndarray) -> list[OCRResult]:
         """
         Run OCR on image.
-        
+
         Args:
             img: Image numpy array (BGR or RGB)
-        
+
         Returns:
             List of OCRResult with text, confidence, and bbox
         """
         # Run OCR
-        results = self.ocr.ocr(img, cls=True)
+        results = self._paddle_ocr.ocr(img, cls=True)
         
         # Parse results
         parsed = []
@@ -119,7 +119,11 @@ class OCREngine:
                 ))
         
         return parsed
-    
+
+    def ocr(self, img: np.ndarray) -> list[OCRResult]:
+        """Alias for run_ocr() for backward compatibility."""
+        return self.run_ocr(img)
+
     def ocr_text(self, img: np.ndarray) -> str:
         """
         Extract text from image.
@@ -355,12 +359,13 @@ if __name__ == "__main__":
     if PADDLEOCR_AVAILABLE:
         print("PaddleOCR available")
         ocr = OCREngine()
-        
+
         # Test with sample image
         test_img = np.zeros((100, 200, 3), dtype=np.uint8)
         test_img[:] = (255, 255, 255)  # White background
-        
-        results = ocr.ocr(test_img)
-        print(f"OCR results: {results}")
+
+        results = ocr.run_ocr(test_img)
+        print(f"OCR results (blank image): {results}")
+        print("Note: Blank image should return empty results")
     else:
         print("PaddleOCR NOT available - install with: pip install paddlepaddle paddleocr")
