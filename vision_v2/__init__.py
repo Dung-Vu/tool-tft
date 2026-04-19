@@ -22,6 +22,9 @@ from vision_v2.models import (
     BuyXPAction,
     PositionAction,
     CombineItemAction,
+    ShopSlot,
+    BenchSlot,
+    ItemBenchSlot,
 )
 
 from vision_v2.capture import (
@@ -67,6 +70,13 @@ from vision_v2.state_machine import (
     detect_phase,
     update_game_state,
     get_state_machine,
+)
+
+from vision_v2.debug import (
+    DebugOverlay,
+    save_debug_screenshot,
+    visualize_detection,
+    compare_images,
 )
 
 from vision_v2.strategy import (
@@ -131,6 +141,11 @@ __all__ = [
     "detect_phase",
     "update_game_state",
     "get_state_machine",
+    # Debug
+    "DebugOverlay",
+    "save_debug_screenshot",
+    "visualize_detection",
+    "compare_images",
     # Strategy
     "SimpleStrategy",
     "ItemManager",
