@@ -59,6 +59,16 @@ from vision_v2.regions import (
     auto_calibrate_regions,
 )
 
+from vision_v2.state_machine import (
+    StateMachine,
+    PhaseDetector,
+    EdgeCaseHandler,
+    GamePhase,
+    detect_phase,
+    update_game_state,
+    get_state_machine,
+)
+
 __version__ = "2.0.0"
 __all__ = [
     # Types
@@ -104,4 +114,12 @@ __all__ = [
     "detect_gold_box",
     "detect_stage_text",
     "auto_calibrate_regions",
+    # State Machine
+    "StateMachine",
+    "PhaseDetector",
+    "EdgeCaseHandler",
+    "GamePhase",
+    "detect_phase",
+    "update_game_state",
+    "get_state_machine",
 ]
