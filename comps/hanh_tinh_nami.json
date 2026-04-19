@@ -1,60 +1,35 @@
 {
-    "name": "Hanh Tinh Nami",
-    "description": "S-tier. Nami carry với Sorcerer trait. Fast 9. Top 4 60.5%, TB 3.89. Magic damage carry.",
-    "tier": "A",
-    "champions": [
-        "Nami",
-        "Karma",
-        "Viktor",
-        "Aurora",
-        "Lulu",
-        "Corki",
-        "Morgana",
-        "Ornn",
-        "Rammus"
-    ],
-    "carry": "Nami",
-    "board_positions": {
-        "Nami": [4, 1],
-        "Karma": [4, 6],
-        "Viktor": [3, 3],
-        "Aurora": [3, 4],
-        "Lulu": [3, 5],
-        "Corki": [3, 2],
-        "Morgana": [4, 2],
-        "Ornn": [5, 3],
-        "Rammus": [5, 4]
-    },
-    "level_targets": {
-        "stage_2": 4,
-        "stage_3": 6,
-        "stage_4": 8,
-        "stage_5": 9
-    },
-    "reroll_at_level": 0,
-    "economy": {
-        "strategy": "fast_9",
-        "interest_floor": 50,
-        "panic_hp": 40,
-        "roll_down_to": 20,
-        "slow_roll_level": 9
-    },
-    "opener_units": ["Nami", "Karma", "Lulu"],
-    "positioning": {
-        "default_mode": "backline",
-        "anti_assassin": true,
-        "anti_shroud": true
-    },
-    "item_priority": {
-        "Nami": ["ArchangelsStaff", "Morellonomicon", "GiantSlayer"],
-        "Viktor": ["ArchangelsStaff", "Morellonomicon", "IonicSpark"],
-        "Aurora": ["ArchangelsStaff", "GiantSlayer", "Morellonomicon"]
-    },
-    "carousel_priority": [
-        "NeedlesslyLargeRod",
-        "Tear",
-        "SparringGloves",
-        "GiantsBelt"
-    ],
-    "notes": "Fast 9. Nami is primary carry with high AP items. Viktor/Aurora as secondary damage."
+  "name": "Hanh Tinh Nami",
+  "description": "Nami carry comp with planet synergy.",
+  "tier": "B",
+  "champions": [
+    "Nami",
+    "Sona",
+    "Yuumi",
+    "Lux",
+    "MissFortune"
+  ],
+  "carry": "Nami",
+  "board_positions": {},
+  "level_targets": {
+    "stage_2": 4,
+    "stage_3": 6,
+    "stage_4": 8
+  },
+  "reroll_at_level": 7,
+  "economy": {
+    "strategy": "slow_roll",
+    "slow_roll_level": 7,
+    "interest_floor": 50
+  },
+  "positioning": {
+    "default_mode": "adaptive"
+  },
+  "item_priority": {
+    "Nami": ["ArchangelsStaff", "StaffOfFlowingWater"]
+  },
+  "carousel_priority": [
+    "NeedlesslyLargeRod",
+    "TearOfGoddess"
+  ]
 }

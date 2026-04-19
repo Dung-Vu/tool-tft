@@ -65,7 +65,6 @@ def is_probable_tft_window(window_title: str) -> bool:
     )
 
 
-# Module public API
 __all__ = [
     "get_foreground_window_title",
     "get_foreground_window_rect",

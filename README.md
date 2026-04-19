@@ -64,6 +64,7 @@ python launcher_ui.py
 ```
 
 UI features:
+
 - Select comp from dropdown
 - Edit buy-rules with champion multi-select lists
 - Start/Stop bot without typing commands
@@ -71,13 +72,16 @@ UI features:
 
 ### Hotkeys
 
-| Key     | Action           |
-| ------- | ---------------- |
-| `F1`    | Toggle AUTO MODE |
-| `SPACE` | Manual round     |
-| `R`     | Reroll shop      |
-| `F`     | Buy XP           |
-| `ESC`   | Quit             |
+| Key     | Action                 |
+| ------- | ---------------------- |
+| `F1`    | Toggle AUTO MODE       |
+| `SPACE` | Manual round           |
+| `R`     | Reroll shop            |
+| `F`     | Buy XP                 |
+| `B`     | Toggle AUTO-BUY on/off |
+| `ESC`   | Quit                   |
+
+**Auto-buy:** Khi tắt (AUTO-OFF), bot sẽ không tự động mua tướng nữa. Bật lại bằng cách press `B`.
 
 ---
 

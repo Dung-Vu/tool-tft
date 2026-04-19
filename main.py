@@ -1,27 +1,10 @@
-"""
-TFT Bot V5 — Main Entry Point (Core Version)
-
-Core features only: Auto buy champions, roll, positioning.
-
-Usage:
-    python main.py                          # Default comp + auto buy-rules (comps/buy_rules.json)
-    python main.py --comp comps/kaisa_fast8.json  # Custom comp
-    python main.py --no-auto-start         # Disable AUTO MODE at startup
-    python main.py --no-shop-ocr-only      # Disable OCR-only shop mode
-    python main.py --no-full-monitor-capture  # Disable full-monitor capture
-
-Hotkeys:
-    ESC     — Quit bot
-    SPACE   — Manual planning cycle
-    F1      — Toggle AUTO MODE
-    R       — Reroll shop (press D in game)
-    F       — Buy XP (press F in game)
-"""
+"""Main entry point for the TFT bot core loop."""
 
 from __future__ import annotations
 
 import argparse
 import ctypes
+import json
 import logging
 import os
 import time
@@ -46,10 +29,8 @@ import vision
 from bot_types import GamePhase, UISnapshot
 from game_state import GameStateMachine
 
-# Ensure logs directory exists
 os.makedirs("logs", exist_ok=True)
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
@@ -64,7 +45,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_COMP = "comps/custom_comp.json"
 DEFAULT_BUY_RULES = "comps/buy_rules.json"
 AUTO_PHASE_POLL_INTERVAL = 0.35
-REALTIME_SHOP_TICK_INTERVAL = 0.8
+REALTIME_SHOP_TICK_INTERVAL = 0.6
 DEFAULT_AUTO_START = True
 DEFAULT_SHOP_OCR_ONLY = True
 DEFAULT_FULL_MONITOR_CAPTURE = True
@@ -99,14 +80,11 @@ def main():
     logger.info(f"  Input: {'DRY-RUN' if inp.is_dry_run() else 'LIVE'} | Calibration: {'ACTIVE' if brd.has_calibration() else 'default'}")
     logger.info(f"  Shop: {'OCR-only' if args.shop_ocr_only else 'OCR+Template'} | Capture: {'FULL MONITOR' if args.full_monitor_capture else 'WINDOW'}")
     logger.info(f"  Positioning: {not args.no_positioning} | Speed: {'FAST' if args.no_positioning else 'normal'}")
-    logger.info("")
 
-    # Load buy rules
     buy_rules_path = args.buy_rules.strip()
     buy_rules_disabled = buy_rules_path.lower() in {"none", "off", "disable"}
     buy_rules_mtime: float | None = None
 
-    # Load templates and OCR
     champion_templates = vision.load_champion_templates("assets/champions")
     item_templates = vision.load_item_templates("assets/items/components")
     ocr_reader = None
@@ -118,9 +96,8 @@ def main():
 
     auto_positioning = not args.no_positioning
 
-    # Initialize game state machine
-    comp = {"name": "manual", "champions": [], "carry": ""}
-    game = GameStateMachine(comp, champion_templates, comp_library=[])
+    comp = config.load_comp(args.comp)
+    game = GameStateMachine(comp)
 
     def maybe_reload_buy_rules(force: bool = False) -> None:
         nonlocal buy_rules_mtime
@@ -163,7 +140,6 @@ def main():
         logger.info("  AUTO MODE: ON")
     else:
         logger.info("  Ready! Press F1 to start.")
-    logger.info("")
 
     with mss() as sct:
         def resolve_capture_region() -> dict[str, int] | None:
@@ -176,8 +152,9 @@ def main():
                 return {"left": left, "top": top, "width": width, "height": height}
             return None
 
-        def capture_snapshot(full: bool, lightweight: bool = False) -> tuple[np.ndarray, UISnapshot, tuple[int, int]]:
+        def capture_snapshot(mode: str) -> tuple[np.ndarray, UISnapshot, tuple[int, int]]:
             nonlocal last_snapshot
+            started_at = time.perf_counter()
             active_region = resolve_capture_region()
             if active_region is None:
                 idle_snapshot = UISnapshot(phase=GamePhase.IDLE, in_game=False, screen_timestamp=time.time())
@@ -190,13 +167,11 @@ def main():
                 idle_snapshot = UISnapshot(phase=GamePhase.IDLE, in_game=False, screen_timestamp=time.time())
                 last_snapshot = idle_snapshot
                 return np.zeros((10, 10, 3), dtype=np.uint8), idle_snapshot, (0, 0)
-            # Important: when capturing a full monitor, calibration coords are expected
-            # to be local to that captured frame (same as test_shop_buy.py), so keep origin at (0, 0).
             if args.full_monitor_capture:
                 frame_origin = (0, 0)
             else:
                 frame_origin = (int(active_region["left"]), int(active_region["top"]))
-            if full:
+            if mode == "full":
                 snapshot = vision.capture_ui_snapshot(
                     screenshot,
                     champion_templates,
@@ -206,8 +181,18 @@ def main():
                     ocr_reader=ocr_reader,
                     shop_ocr_only=args.shop_ocr_only,
                     include_bench=True,
-                    include_board=auto_positioning,  # Only scan board if positioning enabled
-                    buy_targets=game.buy_targets,  # Pass buy_targets for FAST filtering
+                    include_board=auto_positioning,
+                    buy_targets=game.buy_targets,
+                )
+            elif mode == "shop":
+                snapshot = vision.capture_shop_snapshot(
+                    screenshot,
+                    champion_templates,
+                    previous_snapshot=last_snapshot,
+                    frame_origin=frame_origin,
+                    ocr_reader=ocr_reader,
+                    shop_ocr_only=args.shop_ocr_only,
+                    buy_targets=game.buy_targets,
                 )
             else:
                 snapshot = vision.capture_core_snapshot(
@@ -216,9 +201,13 @@ def main():
                     frame_origin=frame_origin,
                 )
             last_snapshot = snapshot
+            elapsed_ms = (time.perf_counter() - started_at) * 1000.0
+            threshold_ms = {"core": 60.0, "shop": 110.0, "full": 180.0}.get(mode, 100.0)
+            if elapsed_ms >= threshold_ms:
+                logger.info("  [PERF] capture_%s %.1fms", mode, elapsed_ms)
             return screenshot, snapshot, frame_origin
 
-        def run_round(screenshot: np.ndarray, snapshot: UISnapshot, debug_label: str, frame_origin: tuple[int, int]) -> None:
+        def run_round(snapshot: UISnapshot) -> None:
             nonlocal last_game_active
             maybe_reload_buy_rules()
             if not snapshot.in_game:
@@ -226,27 +215,26 @@ def main():
 
             last_game_active = True
             game.observe(snapshot)
-            
-            game.play_round(snapshot, lambda: capture_snapshot(full=True)[:2], auto_positioning=auto_positioning)
-            
+            game.play_round(
+                snapshot,
+                lambda: capture_snapshot(mode="shop")[:2],
+                lambda: capture_snapshot(mode="full")[:2],
+                auto_positioning=auto_positioning,
+            )
             if inp.is_dry_run():
                 recent_actions = inp.get_action_log()[-8:]
                 logger.info("  Planned actions:")
                 for action in recent_actions:
                     logger.info(f"    - {action}")
-            
             winsound.Beep(800, 150)
 
-        # Main loop
         while True:
             current_time = time.time()
 
-            # Quit
             if keyboard.is_pressed("esc"):
                 logger.info("\n  Bot stopped.")
                 break
 
-            # Toggle auto mode
             if keyboard.is_pressed("f1"):
                 _wait_for_hotkey_release("f1")
                 auto_mode = not auto_mode
@@ -254,40 +242,37 @@ def main():
                 logger.info(f"\n  [F1] Auto Mode: {status}")
                 winsound.Beep(600 if auto_mode else 400, 150)
 
-            # Manual planning cycle
             if keyboard.is_pressed("space"):
                 _wait_for_hotkey_release("space")
-                screenshot, snapshot, frame_origin = capture_snapshot(full=True)
-                run_round(screenshot, snapshot, f"manual_round_{max(1, game.round_count)}", frame_origin)
+                _full_screen, snapshot, _frame_origin = capture_snapshot(mode="full")
+                run_round(snapshot)
 
-            # Reroll
             if keyboard.is_pressed("r"):
                 _wait_for_hotkey_release("r")
                 inp.refresh_shop()
 
-            # Buy XP
             if keyboard.is_pressed("f"):
                 _wait_for_hotkey_release("f")
                 inp.buy_xp()
 
-            # Auto phase polling
+            if keyboard.is_pressed("b"):
+                _wait_for_hotkey_release("b")
+                game.toggle_auto_buy()
+                winsound.Beep(700, 150)
+
             if auto_mode and current_time - last_phase_poll >= AUTO_PHASE_POLL_INTERVAL:
-                _core_screen, core_snapshot, _core_origin = capture_snapshot(full=False)
+                _core_screen, core_snapshot, _core_origin = capture_snapshot(mode="core")
                 last_phase_poll = current_time
 
-                # Game end detection
                 if last_game_active and not core_snapshot.in_game:
                     logger.info("  Game ended (UI lost)")
-                    inp.increment_game_count()
                     last_game_active = False
                 elif last_game_active and core_snapshot.hp == 0:
                     logger.info("  Game ended (HP zero)")
-                    inp.increment_game_count()
                     last_game_active = False
                 elif core_snapshot.in_game:
                     last_game_active = True
 
-                # Phase/round change detection
                 if core_snapshot.phase != game.phase:
                     if core_snapshot.phase == GamePhase.PLANNING:
                         logger.info("  [PLANNING]")
@@ -296,8 +281,8 @@ def main():
 
                 new_round = game.observe(core_snapshot)
                 if new_round and core_snapshot.phase != GamePhase.CAROUSEL:
-                    full_screen, full_snapshot, full_origin = capture_snapshot(full=True)
-                    run_round(full_screen, full_snapshot, f"round_{game.round_count}", full_origin)
+                    _full_screen, full_snapshot, _full_origin = capture_snapshot(mode="full")
+                    run_round(full_snapshot)
                 elif (
                     core_snapshot.in_game
                     and core_snapshot.is_planning()
@@ -305,13 +290,13 @@ def main():
                     and (current_time - last_realtime_shop_tick) >= REALTIME_SHOP_TICK_INTERVAL
                 ):
                     maybe_reload_buy_rules()
-                    _realtime_screen, realtime_snapshot, _realtime_origin = capture_snapshot(full=True, lightweight=True)
+                    _realtime_screen, realtime_snapshot, _realtime_origin = capture_snapshot(mode="shop")
                     game.run_realtime_shop_tick(realtime_snapshot)
                     last_realtime_shop_tick = current_time
 
-            # REMOVED: Accept button detection not needed for core functionality
             time.sleep(0.05)
 
 
 if __name__ == "__main__":
     main()
+

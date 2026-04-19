@@ -25,14 +25,6 @@ class BoardUnitVision:
 
 
 @dataclass(slots=True)
-class ItemStack:
-    slot_index: int
-    name: str | None = None
-    confidence: float = 0.0
-    occupied: bool = False
-
-
-@dataclass(slots=True)
 class UISnapshot:
     phase: GamePhase = GamePhase.IDLE
     in_game: bool = False
@@ -48,7 +40,6 @@ class UISnapshot:
     bench: list[str | None] = field(default_factory=lambda: [None] * 9)
     board_units: list[BoardUnitVision] = field(default_factory=list)
     board_occupancy: int = 0
-    items: list[ItemStack] = field(default_factory=list)
     screen_timestamp: float = 0.0
 
     def is_planning(self) -> bool:
@@ -74,28 +65,16 @@ class EconomyPlan:
 
 
 @dataclass(slots=True)
-class ItemRecommendation:
-    slot_a: int
-    slot_b: int
-    result_item: str
-    target_unit: str | None = None
-    confidence: float = 0.0
-
-
-@dataclass(slots=True)
 class PositioningPlan:
     mode: str = "default"
     positions: dict[str, tuple[int, int]] = field(default_factory=dict)
     notes: str = ""
 
 
-# Module public API
 __all__ = [
     "GamePhase",
     "BoardUnitVision",
-    "ItemStack",
     "UISnapshot",
     "EconomyPlan",
-    "ItemRecommendation",
     "PositioningPlan",
 ]

@@ -18,6 +18,7 @@ import ctypes.wintypes
 import difflib
 import importlib.util
 import json
+import logging
 import os
 import re
 import time
@@ -27,11 +28,10 @@ import numpy as np
 
 import board as brd
 import config
-from bot_types import BoardUnitVision, GamePhase, ItemStack, UISnapshot
-from item_data import get_missing_item_templates, normalize_item_name
+from bot_types import BoardUnitVision, GamePhase, UISnapshot
 
+logger = logging.getLogger(__name__)
 
-# Cost tier border colors (approximate BGR values for shop slot borders)
 COST_COLORS_BGR = {
     1: (128, 128, 128),
     2: (0, 180, 0),
@@ -40,32 +40,29 @@ COST_COLORS_BGR = {
     5: (0, 200, 255),
 }
 
-# Vision thresholds - configurable for different environments
 THRESHOLD_CHAMPION_MATCH = 0.60  # Minimum confidence for champion detection
 THRESHOLD_ITEM_MATCH = 0.46  # Minimum confidence for item detection
 THRESHOLD_DIGIT_MATCH = 0.36  # Minimum confidence for digit OCR
 THRESHOLD_ACCEPT_BUTTON = 0.8  # Minimum confidence for accept button detection
 
-# Region occupancy thresholds
 MIN_REGION_VARIANCE = 320.0  # Minimum variance for occupied region
 MIN_REGION_SATURATION = 18.0  # Minimum saturation for occupied region
 MIN_REGION_BRIGHTNESS = 30.0  # Minimum brightness for occupied region
 
-# Board state detection thresholds
 BOARD_MIN_VARIANCE = 620.0
 BOARD_MIN_SATURATION = 16.0
 BOARD_MIN_BRIGHTNESS = 28.0
 
-# Carousel detection thresholds
 CAROUSEL_MIN_BRIGHTNESS = 85
 CAROUSEL_MIN_SATURATION = 45
 CAROUSEL_MIN_GOLD_RATIO = 0.025
 
 DEBUG_DIR = "debug_frames"
 
-# Cache for digit templates (0-9) grouped by size variant.
-# Only 3 groups exist: "default", "large", "small" - fixed memory footprint.
 _digit_template_cache: dict[str, dict[int, np.ndarray]] = {}
+_scaled_template_cache: dict[tuple[int, float], np.ndarray] = {}
+_filtered_template_cache: dict[tuple[int, tuple[str, ...]], dict[str, np.ndarray]] = {}
+_allowed_name_lookup_cache: dict[tuple[str, ...], dict[str, str]] = {}
 _champion_name_lookup_lower = {
     champion_name.lower(): champion_name
     for champion_name in config.CHAMPION_COSTS
@@ -153,6 +150,10 @@ def _confidence_band(confidence: float) -> str:
     return "low"
 
 
+def _log_debug(message: str) -> None:
+    logger.debug(message)
+
+
 def _rank_name_matches_in_crop(
     crop: np.ndarray,
     templates: dict[str, np.ndarray],
@@ -173,9 +174,7 @@ def _rank_name_matches_in_crop(
             if scale == 1.0:
                 scaled_template = template
             else:
-                new_w = max(10, int(template.shape[1] * scale))
-                new_h = max(10, int(template.shape[0] * scale))
-                scaled_template = cv2.resize(template, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+                scaled_template = _get_scaled_template(template, scale)
 
             if scaled_template.shape[0] > crop.shape[0] or scaled_template.shape[1] > crop.shape[1]:
                 continue
@@ -203,6 +202,57 @@ def _rank_name_matches_in_crop(
     return ranked_scores
 
 
+def _get_scaled_template(template: np.ndarray, scale: float) -> np.ndarray:
+    if scale == 1.0:
+        return template
+
+    cache_key = (id(template), float(scale))
+    cached = _scaled_template_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    new_w = max(10, int(template.shape[1] * scale))
+    new_h = max(10, int(template.shape[0] * scale))
+    scaled_template = cv2.resize(template, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+    _scaled_template_cache[cache_key] = scaled_template
+    return scaled_template
+
+
+def _filter_champion_templates(
+    champion_templates: dict[str, np.ndarray],
+    buy_targets: set[str] | None,
+) -> dict[str, np.ndarray]:
+    if not buy_targets:
+        return champion_templates
+
+    available_targets = tuple(sorted(name for name in buy_targets if name in champion_templates))
+    if not available_targets:
+        return champion_templates
+
+    cache_key = (id(champion_templates), available_targets)
+    cached = _filtered_template_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    filtered_templates = {name: champion_templates[name] for name in available_targets}
+    _filtered_template_cache[cache_key] = filtered_templates
+    return filtered_templates
+
+
+def _get_allowed_name_lookup(allowed_names: set[str] | None) -> dict[str, str]:
+    if not allowed_names:
+        return {}
+
+    signature = tuple(sorted(allowed_names))
+    cached = _allowed_name_lookup_cache.get(signature)
+    if cached is not None:
+        return cached
+
+    lookup = {name.lower(): name for name in signature}
+    _allowed_name_lookup_cache[signature] = lookup
+    return lookup
+
+
 def get_shop_region() -> dict:
     """Get MSS-compatible region dict for JUST the shop area."""
     first_slot = brd.SHOP_SLOTS[0]
@@ -224,18 +274,6 @@ def get_bench_region() -> dict:
         "left": first_bench[0] - 60,
         "width": (last_bench[0] - first_bench[0]) + 120,
         "height": 120,
-    }
-
-
-def get_item_bench_region() -> dict:
-    """Get MSS-compatible region dict for the item bench area."""
-    first_slot = brd.ITEM_BENCH_SLOTS[0]
-    last_slot = brd.ITEM_BENCH_SLOTS[-1]
-    return {
-        "top": first_slot[1] - 35,
-        "left": first_slot[0] - 35,
-        "width": (last_slot[0] - first_slot[0]) + 70,
-        "height": 70,
     }
 
 
@@ -303,7 +341,7 @@ def load_champion_templates(
     templates = {}
 
     if not os.path.exists(champions_dir):
-        print(f"Warning: Champions directory not found: {champions_dir}")
+        logger.warning("Champions directory not found: %s", champions_dir)
         return templates
 
     for filename in os.listdir(champions_dir):
@@ -318,34 +356,11 @@ def load_champion_templates(
             templates[name] = img
 
     if templates:
-        print(f"Loaded {len(templates)} champion templates")
+        logger.info("Loaded %s champion templates", len(templates))
     else:
-        print("Warning: No champion templates found!")
+        logger.warning("No champion templates found in %s", champions_dir)
 
     return templates
-
-
-def load_item_templates(items_dir: str = "assets/items/components") -> dict[str, np.ndarray]:
-    """Load optional item templates from captures or downloaded transparent PNG icons."""
-    templates = {}
-    if not os.path.isdir(items_dir):
-        return templates
-
-    for filename in os.listdir(items_dir):
-        if not filename.lower().endswith((".png", ".jpg", ".jpeg")):
-            continue
-        name = normalize_item_name(os.path.splitext(filename)[0])
-        path = os.path.join(items_dir, filename)
-        img = _prepare_template_image(cv2.imread(path, cv2.IMREAD_UNCHANGED))
-        if img is not None:
-            templates[name] = img
-
-    return templates
-
-
-def get_missing_item_template_names(item_templates: dict[str, np.ndarray]) -> list[str]:
-    """Return canonical component names that do not yet have a loaded template."""
-    return get_missing_item_templates(set(item_templates.keys()))
 
 
 def describe_snapshot(snapshot: UISnapshot) -> str:
@@ -362,11 +377,6 @@ def describe_snapshot(snapshot: UISnapshot) -> str:
         f"{unit.name or 'unknown'}@({unit.row},{unit.col})/{unit.star_level}*"
         for unit in snapshot.board_units
     ]
-    item_units = [
-        f"{item.slot_index}:{item.name or ('occupied' if item.occupied else 'empty')}"
-        for item in snapshot.items
-        if item.occupied
-    ]
 
     lines = [
         f"phase={snapshot.phase.value} in_game={snapshot.in_game} carousel={snapshot.carousel_visible}",
@@ -374,7 +384,6 @@ def describe_snapshot(snapshot: UISnapshot) -> str:
         f"shop=[{', '.join(shop_bits) if shop_bits else 'none'}]",
         f"bench=[{', '.join(bench_units) if bench_units else 'none'}]",
         f"board=[{', '.join(board_units) if board_units else 'none'}]",
-        f"items=[{', '.join(item_units) if item_units else 'none'}]",
     ]
     return "\n".join(lines)
 
@@ -550,31 +559,10 @@ def build_snapshot_diagnostics(
             "timer": _analyze_digit_region(screenshot_img, brd.ROUND_TIMER_REGION, frame_origin=frame_origin, template_group="large", max_digits=2),
             "hp": _analyze_digit_region(screenshot_img, brd.HP_REGION, frame_origin=frame_origin, template_group="small", max_digits=3),
         },
-        "items": [],
+        "items": [],  # No item feature
         "shop": [],
         "board": [],
     }
-
-    for item_stack in snapshot.items:
-        item_x, item_y = brd.get_item_bench_slot_center(item_stack.slot_index)
-        crop = _crop_region(screenshot_img, item_x, item_y, half_w=24, half_h=24, frame_origin=frame_origin)
-        ranked = _rank_name_matches_in_crop(
-            crop,
-            item_templates,
-            scales=(1.0, 0.9, 0.8, 0.7, 0.6),
-            method="item",
-        )[:3]
-        diagnostics["items"].append(
-            {
-                "slot": int(item_stack.slot_index),
-                "occupied": bool(item_stack.occupied),
-                "name": item_stack.name,
-                "confidence": round(float(item_stack.confidence), 4),
-                "quality": _confidence_band(float(item_stack.confidence)),
-                "stats": _region_stats(crop),
-                "top_candidates": [[name, score] for name, score in ranked],
-            }
-        )
 
     if snapshot.in_game and champion_templates:
         for slot_index, (slot_x, slot_y) in enumerate(brd.SHOP_SLOTS):
@@ -707,13 +695,7 @@ def save_snapshot_diagnostic_frame(
         if slot_index < len(snapshot.bench) and snapshot.bench[slot_index]:
             cv2.putText(frame, snapshot.bench[slot_index], (bench_x - 28, bench_y - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 255), 1)
 
-    for item_stack in snapshot.items:
-        item_x, item_y = brd.get_item_bench_slot_center(item_stack.slot_index)
-        item_x, item_y = _to_local_point((item_x, item_y), frame_origin)
-        color = (0, 200, 255) if item_stack.occupied else (90, 90, 90)
-        cv2.rectangle(frame, (item_x - 20, item_y - 20), (item_x + 20, item_y + 20), color, 2)
-        if item_stack.name:
-            cv2.putText(frame, item_stack.name, (item_x - 26, item_y - 24), cv2.FONT_HERSHEY_SIMPLEX, 0.35, color, 1)
+    # No item feature - skip item bench visualization
 
     for unit in snapshot.board_units:
         board_x, board_y = brd.get_board_hex_coords(unit.row, unit.col)
@@ -820,53 +802,51 @@ def read_shop(
     Returns:
         List of 5 champion names (or None if not detected)
     """
+    started_at = time.perf_counter()
     screenshot_img = _ensure_bgr(screenshot_img)
     results = [None] * 5
 
-    # Pre-filter templates to only buy_targets (MAJOR SPEEDUP!)
-    # If buy_targets provided, only scan ~10 champions instead of 65
-    filtered_templates = champion_templates
-    if buy_targets is not None and buy_targets:
-        filtered_templates = {
-            name: champion_templates[name]
-            for name in buy_targets
-            if name in champion_templates
-        }
-        # If no templates match buy_targets, fall back to all templates
-        if not filtered_templates:
-            filtered_templates = champion_templates
+    filtered_templates = _filter_champion_templates(champion_templates, buy_targets)
 
-    # Try OCR first if enabled (OCR already filters via _resolve_ocr_champion_name)
     if use_ocr:
         try:
             ocr_results = _read_shop_with_ocr(
                 screenshot_img,
                 ocr_reader,
                 frame_origin,
-                buy_targets=buy_targets,  # Pass buy_targets to OCR for filtering
+                buy_targets=buy_targets,
             )
-            # Merge OCR results with template matching (OCR takes priority)
             for i, ocr_name in enumerate(ocr_results):
                 if ocr_name:
                     results[i] = ocr_name
         except Exception as e:
             _log_debug(f"OCR failed: {e}, falling back to template matching")
 
-    # Fill in remaining slots with template matching (using filtered templates!)
     for slot_idx in range(5):
         if results[slot_idx] is not None:
-            continue  # Already detected by OCR
+            continue
 
         slot_x, slot_y = brd.SHOP_SLOTS[slot_idx]
         crop = _crop_region(screenshot_img, slot_x, slot_y, half_w=70, half_h=50, frame_origin=frame_origin)
         name, _confidence = _match_name_in_crop(
             crop,
-            filtered_templates,  # Use filtered templates (MUCH faster!)
-            scales=scales,  # Use reduced scales (2 instead of 3)
+            filtered_templates,
+            scales=scales,
             threshold=threshold,
         )
         results[slot_idx] = name
 
+    elapsed_ms = (time.perf_counter() - started_at) * 1000.0
+    if elapsed_ms >= 90.0:
+        detected_count = sum(1 for champion_name in results if champion_name)
+        target_count = len(buy_targets or ())
+        logger.info(
+            "[PERF] read_shop %.1fms detected=%s targets=%s ocr=%s",
+            elapsed_ms,
+            detected_count,
+            target_count,
+            use_ocr,
+        )
     return results
 
 
@@ -889,13 +869,13 @@ def _read_shop_with_ocr(
 
     calibrated_regions = _load_shop_name_regions()
     results: list[str | None] = []
+    strong_confidence_threshold = 0.72
 
     for slot_index, (slot_x, slot_y) in enumerate(brd.SHOP_SLOTS):
         candidate_regions: list[tuple[int, int, int, int]] = []
         if calibrated_regions is not None and slot_index < len(calibrated_regions):
             candidate_regions.append(calibrated_regions[slot_index])
 
-        # Slot-relative regions as fallback (or when calibration drifts).
         candidate_regions.extend(
             [
                 (int(slot_x - 72), int(slot_y - 64), 144, 30),
@@ -922,11 +902,13 @@ def _read_shop_with_ocr(
             ocr_name, ocr_confidence = _ocr_champion_name(
                 name_crop,
                 ocr_reader,
-                allowed_names=buy_targets,  # Pass buy_targets for filtering
+                allowed_names=buy_targets,
             )
             if ocr_name is not None and ocr_confidence > best_confidence:
                 best_name = ocr_name
                 best_confidence = ocr_confidence
+                if best_confidence >= strong_confidence_threshold:
+                    break
 
         results.append(best_name)
 
@@ -1077,9 +1059,8 @@ def _resolve_ocr_champion_name(
     if not allow_fuzzy:
         return None
 
-    # If allowed_names provided, only fuzzy match within that set (FAST!)
     if allowed_names is not None:
-        allowed_lower = {name.lower(): name for name in allowed_names}
+        allowed_lower = _get_allowed_name_lookup(allowed_names)
         close_matches = difflib.get_close_matches(compact, list(allowed_lower.keys()), n=1, cutoff=0.86)
         if not close_matches:
             return None
@@ -1139,6 +1120,50 @@ def detect_slot_cost(
             best_cost = cost
 
     return best_cost if best_dist < 80 else 0
+
+
+def _detect_shop_costs(
+    screenshot_img: np.ndarray,
+    slot_indices: list[int],
+    frame_origin: tuple[int, int] = (0, 0),
+) -> list[int]:
+    shop_costs = [0] * 5
+    for slot_idx in slot_indices:
+        if 0 <= slot_idx < 5:
+            shop_costs[slot_idx] = detect_slot_cost(screenshot_img, slot_idx, frame_origin=frame_origin)
+    return shop_costs
+
+
+def _populate_shop_fields(
+    snapshot: UISnapshot,
+    screenshot_img: np.ndarray,
+    champion_templates: dict[str, np.ndarray],
+    frame_origin: tuple[int, int] = (0, 0),
+    ocr_reader=None,
+    shop_ocr_only: bool = False,
+    buy_targets: set[str] | None = None,
+) -> None:
+    shop_templates = {} if shop_ocr_only else champion_templates
+    snapshot.shop = read_shop(
+        screenshot_img,
+        shop_templates,
+        frame_origin=frame_origin,
+        ocr_reader=ocr_reader,
+        use_ocr=True,
+        buy_targets=buy_targets,
+    )
+    if shop_ocr_only and not any(snapshot.shop) and champion_templates:
+        snapshot.shop = read_shop(
+            screenshot_img,
+            champion_templates,
+            frame_origin=frame_origin,
+            ocr_reader=ocr_reader,
+            use_ocr=False,
+            buy_targets=buy_targets,
+        )
+
+    populated_slot_indices = [idx for idx, champion_name in enumerate(snapshot.shop) if champion_name]
+    snapshot.shop_costs = _detect_shop_costs(screenshot_img, populated_slot_indices, frame_origin=frame_origin)
 
 
 def save_debug_frame(
@@ -1231,42 +1256,6 @@ def read_bench(
         results[slot_idx] = name
 
     return results
-
-
-def detect_item_bench(
-    screenshot_img: np.ndarray,
-    item_templates: dict[str, np.ndarray] | None = None,
-    threshold: float = THRESHOLD_ITEM_MATCH,
-    frame_origin: tuple[int, int] = (0, 0),
-) -> list[ItemStack]:
-    """Detect item components on the item bench."""
-    screenshot_img = _ensure_bgr(screenshot_img)
-    item_templates = item_templates or {}
-    items: list[ItemStack] = []
-
-    for slot_idx, (x, y) in enumerate(brd.ITEM_BENCH_SLOTS):
-        crop = _crop_region(screenshot_img, x, y, half_w=24, half_h=24, frame_origin=frame_origin)
-        occupied = _region_is_occupied(crop, min_variance=MIN_REGION_VARIANCE, min_saturation=MIN_REGION_SATURATION, min_brightness=MIN_REGION_BRIGHTNESS)
-        name = None
-        confidence = 0.0
-        if occupied and item_templates:
-            name, confidence = _match_name_in_crop(
-                crop,
-                item_templates,
-                scales=(1.0, 0.9, 0.8, 0.7, 0.6),
-                threshold=threshold,
-                method="item",
-            )
-        items.append(
-            ItemStack(
-                slot_index=slot_idx,
-                name=name,
-                confidence=confidence if name else (0.35 if occupied else 0.0),
-                occupied=occupied,
-            )
-        )
-
-    return items
 
 
 def detect_board_state(
@@ -1363,20 +1352,17 @@ def capture_core_snapshot(
     screenshot_img: np.ndarray,
     previous_snapshot: UISnapshot | None = None,
     frame_origin: tuple[int, int] = (0, 0),
-    use_cache: bool = True,  # Enable caching for faster polling
 ) -> UISnapshot:
     """Capture the lightest possible snapshot used for phase polling.
 
     Args:
         screenshot_img: Full screenshot
-        previous_snapshot: Previous snapshot for continuity and caching
+        previous_snapshot: Previous snapshot for continuity
         frame_origin: (x, y) offset for resolution scaling
-        use_cache: If True, reuse previous OCR values when likely unchanged (FAST!)
     """
     screenshot_img = _ensure_bgr(screenshot_img)
     timestamp = time.time()
 
-    # REMOVED ALL OCR: Gold, Level, Stage, Timer, HP - return -1 or empty
     stage = ""
     timer = -1
     gold = -1
@@ -1396,7 +1382,7 @@ def capture_core_snapshot(
         frame_origin=frame_origin,
     )
     round_key = _build_round_key(stage, timer, previous_snapshot, phase=phase, screen_timestamp=timestamp)
-    strong_signal = shop_visible  # Only shop_visible as signal (no OCR)
+    strong_signal = shop_visible
     recently_in_game = (
         previous_snapshot is not None
         and previous_snapshot.in_game
@@ -1418,6 +1404,34 @@ def capture_core_snapshot(
     )
 
 
+def capture_shop_snapshot(
+    screenshot_img: np.ndarray,
+    champion_templates: dict[str, np.ndarray],
+    previous_snapshot: UISnapshot | None = None,
+    frame_origin: tuple[int, int] = (0, 0),
+    ocr_reader=None,
+    shop_ocr_only: bool = False,
+    buy_targets: set[str] | None = None,
+) -> UISnapshot:
+    """Capture a lightweight shop-focused snapshot for buy/reroll loops."""
+    snapshot = capture_core_snapshot(screenshot_img, previous_snapshot=previous_snapshot, frame_origin=frame_origin)
+    if not snapshot.in_game or snapshot.phase == GamePhase.CAROUSEL:
+        return snapshot
+
+    _populate_shop_fields(
+        snapshot,
+        screenshot_img,
+        champion_templates,
+        frame_origin=frame_origin,
+        ocr_reader=ocr_reader,
+        shop_ocr_only=shop_ocr_only,
+        buy_targets=buy_targets,
+    )
+    if snapshot.phase == GamePhase.PLANNING and any(snapshot.shop):
+        snapshot.phase = GamePhase.SHOPPING
+    return snapshot
+
+
 def capture_ui_snapshot(
     screenshot_img: np.ndarray,
     champion_templates: dict[str, np.ndarray],
@@ -1432,43 +1446,29 @@ def capture_ui_snapshot(
 ) -> UISnapshot:
     """Capture a full game snapshot for strategy and execution.
 
-    REMOVED: include_items parameter - item bench detection disabled
-
     Args:
         screenshot_img: Full screenshot
         champion_templates: Dict of champion templates
-        item_templates: Dict of item templates (optional, not used)
+        item_templates: Dict of item templates (unused in core mode)
         previous_snapshot: Previous snapshot for continuity
         frame_origin: (x, y) offset for resolution scaling
         ocr_reader: EasyOCR reader instance for OCR-based detection
-        buy_targets: Set of champion names to buy - if provided, only scan these (MAJOR SPEEDUP!)
+        buy_targets: Set of champion names to buy for faster scanning
     """
     snapshot = capture_core_snapshot(screenshot_img, previous_snapshot=previous_snapshot, frame_origin=frame_origin)
     if not snapshot.in_game:
         return snapshot
 
     if snapshot.phase != GamePhase.CAROUSEL:
-        shop_templates = {} if shop_ocr_only else champion_templates
-        snapshot.shop = read_shop(
+        _populate_shop_fields(
+            snapshot,
             screenshot_img,
-            shop_templates,
+            champion_templates,
             frame_origin=frame_origin,
             ocr_reader=ocr_reader,
-            use_ocr=True,
-            buy_targets=buy_targets,  # Pass buy_targets for FAST filtering
+            shop_ocr_only=shop_ocr_only,
+            buy_targets=buy_targets,
         )
-        if shop_ocr_only and not any(snapshot.shop) and champion_templates:
-            # Safety net: keep OCR-first behavior, but avoid hard failing the whole round
-            # when OCR cannot decode any slot text.
-            snapshot.shop = read_shop(
-                screenshot_img,
-                champion_templates,
-                frame_origin=frame_origin,
-                ocr_reader=ocr_reader,
-                use_ocr=False,
-                buy_targets=buy_targets,  # Pass buy_targets for FAST filtering
-            )
-        snapshot.shop_costs = [detect_slot_cost(screenshot_img, idx, frame_origin=frame_origin) for idx in range(5)]
 
         if include_bench:
             snapshot.bench = read_bench(screenshot_img, champion_templates, frame_origin=frame_origin)
@@ -1482,8 +1482,7 @@ def capture_ui_snapshot(
             snapshot.board_units = list(previous_snapshot.board_units)
             snapshot.board_occupancy = int(previous_snapshot.board_occupancy)
 
-        # REMOVED: Item bench detection not needed for core functionality
-        snapshot.items = []
+        # No item feature
 
         if snapshot.phase == GamePhase.PLANNING and any(snapshot.shop):
             snapshot.phase = GamePhase.SHOPPING

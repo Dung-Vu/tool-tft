@@ -1,12 +1,4 @@
-"""
-TFT Bot V5 - Giao dien dieu khien desktop (ban toi gian).
-
-Muc tieu:
-- Chon comp nhanh
-- Chinh danh sach auto-buy de thao tac
-- Start/Stop bot
-- Xem log runtime ro rang trong UI
-"""
+"""Desktop launcher for the TFT bot."""
 
 from __future__ import annotations
 
@@ -45,8 +37,8 @@ class BotLauncherUI(tk.Tk):
 
         self.status_var = tk.StringVar(value="Trang thai: San sang")
         self.dry_run_var = tk.BooleanVar(value=False)
-        self.mode_var = tk.StringVar(value="replace")  # Default to MANUAL mode
-        self.auto_positioning_var = tk.BooleanVar(value=True)  # Default: enable positioning
+        self.mode_var = tk.StringVar(value="replace")
+        self.auto_positioning_var = tk.BooleanVar(value=True)
 
         self._build_layout()
         self._load_buy_rules_file()
@@ -181,7 +173,6 @@ class BotLauncherUI(tk.Tk):
         if not selected:
             return
 
-        # Always use "replace" mode for manual control (ignore comp)
         self.mode_var.set("replace")
 
         current = self._listbox_items(self.auto_buy_listbox)
@@ -230,9 +221,8 @@ class BotLauncherUI(tk.Tk):
         self.auto_buy_listbox.selection_set(target)
 
     def save_buy_rules_file(self) -> None:
-        """Save current auto-buy list to buy_rules.json."""
         champions = self._listbox_items(self.auto_buy_listbox)
-        mode = self.mode_var.get().strip().lower() or "replace"  # Default to MANUAL mode
+        mode = self.mode_var.get().strip().lower() or "replace"
 
         if mode not in {"comp", "merge", "replace"}:
             messagebox.showerror("Mode khong hop le", "Mode phai la comp / merge / replace.")
@@ -249,7 +239,7 @@ class BotLauncherUI(tk.Tk):
             "mode": mode,
             "champions": champions,
             "exclude": [],
-            "priority": champions,  # Priority = order in list
+            "priority": champions,
         }
 
         os.makedirs(COMP_DIR, exist_ok=True)
@@ -259,7 +249,6 @@ class BotLauncherUI(tk.Tk):
         self.append_log(f"[ui] Bot se mua: {', '.join(champions) if champions else 'khong co'}")
 
     def _load_buy_rules_file(self) -> None:
-        """Load existing buy_rules.json on startup."""
         if not os.path.exists(BUY_RULES_PATH):
             return
 
@@ -269,7 +258,6 @@ class BotLauncherUI(tk.Tk):
             self.append_log("[ui] Khong doc duoc buy-rules hien tai, bo qua.")
             return
 
-        # Default to "replace" mode for manual control
         mode = rules.get("mode", "replace")
         self.mode_var.set(mode)
         champions = rules.get("champions", []) or rules.get("priority", [])
@@ -287,7 +275,7 @@ class BotLauncherUI(tk.Tk):
         if self.dry_run_var.get():
             command.append("--dry-run")
         if not self.auto_positioning_var.get():
-            command.append("--no-positioning")  # Skip board scan for faster buy
+            command.append("--no-positioning")
 
         self.append_log(f"[ui] Start: {' '.join(command)}")
         try:
@@ -372,7 +360,7 @@ def main() -> None:
     app.mainloop()
 
 
-__all__ = ["BotLauncherUI", "discover_comp_files", "main"]
+__all__ = ["BotLauncherUI", "main"]
 
 
 if __name__ == "__main__":

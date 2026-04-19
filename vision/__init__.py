@@ -1,27 +1,10 @@
-"""
-TFT Bot Vision Package
-
-Modular vision system for TFT bot:
-- window: Window detection utilities  
-- regions: UI region definitions
-- ocr: Digit and text recognition
-- shop: Shop scanning
-- board: Board state detection
-- items: Item bench detection
-- phase: Game phase detection
-
-For backward compatibility, all exports from the original vision module
-are re-exported here. Submodules can be imported directly if needed.
-"""
+"""Vision package compatibility layer for the TFT bot."""
 
 from __future__ import annotations
 
-# Re-export from original vision.py for backward compatibility
-# This allows `from vision import X` to continue working
 from vision_core import (
     COST_COLORS_BGR,
     THRESHOLD_CHAMPION_MATCH,
-    THRESHOLD_ITEM_MATCH,
     THRESHOLD_DIGIT_MATCH,
     THRESHOLD_ACCEPT_BUTTON,
     MIN_REGION_VARIANCE,
@@ -37,8 +20,6 @@ from vision_core import (
     find_template,
     find_all_templates,
     load_champion_templates,
-    load_item_templates,
-    get_missing_item_template_names,
     describe_snapshot,
     read_gold,
     read_level,
@@ -46,11 +27,11 @@ from vision_core import (
     read_stage,
     read_round_timer,
     read_bench,
-    detect_item_bench,
     detect_board_state,
     detect_carousel,
     detect_phase,
     capture_core_snapshot,
+    capture_shop_snapshot,
     capture_ui_snapshot,
     build_snapshot_diagnostics,
     describe_snapshot_diagnostics,
@@ -83,14 +64,11 @@ from vision_core import (
     _estimate_star_level,
     _build_round_key,
     _shop_visible,
-    THRESHOLD_ACCEPT_BUTTON as ACCEPT_BUTTON_THRESHOLD,
 )
 
-# Import submodules for direct access (e.g., from vision.window import ...)
-from vision import window as _window_module
-from vision import regions as _regions_module
+from . import regions as _regions_module
+from . import window as _window_module
 
-# Create aliases in the vision namespace
 window = _window_module
 regions = _regions_module
 
@@ -98,7 +76,6 @@ __all__ = [
     # Constants
     "COST_COLORS_BGR",
     "THRESHOLD_CHAMPION_MATCH",
-    "THRESHOLD_ITEM_MATCH",
     "THRESHOLD_DIGIT_MATCH",
     "THRESHOLD_ACCEPT_BUTTON",
     "MIN_REGION_VARIANCE",
@@ -115,8 +92,6 @@ __all__ = [
     "find_template",
     "find_all_templates",
     "load_champion_templates",
-    "load_item_templates",
-    "get_missing_item_template_names",
     # OCR
     "read_gold",
     "read_level",
@@ -125,12 +100,12 @@ __all__ = [
     "read_round_timer",
     "read_bench",
     # Detection
-    "detect_item_bench",
     "detect_board_state",
     "detect_carousel",
     "detect_phase",
     # Capture
     "capture_core_snapshot",
+    "capture_shop_snapshot",
     "capture_ui_snapshot",
     # Diagnostics
     "describe_snapshot",

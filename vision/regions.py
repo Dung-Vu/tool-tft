@@ -45,7 +45,6 @@ def get_item_bench_region() -> dict:
     }
 
 
-# Module public API
 __all__ = [
     "get_shop_region",
     "get_bench_region",

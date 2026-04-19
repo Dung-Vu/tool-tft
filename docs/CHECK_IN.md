@@ -219,7 +219,61 @@ Không có — Archive hoàn thành!
 - **Kết quả:** 10 files tạo mới
 - **Bài học:** Konductor là hệ thống documentation, không automation
 
+
+
+
+### Session 2026-04-19 (Core Dead Code Cleanup)
+
+- Lam gi: doi chieu audit AI voi source/test de xoa dead code thuc su
+- Ket qua: bo `ItemManager`, `MultiCompBrain`, `ItemRecommendation`, cac field/method khong co caller
+- Ket qua: giu `run_realtime_shop_tick()`, `EconomyPlan`, `PositioningPlan` vi van duoc dung trong flow hien tai
+- Notes: bo sung `json` import thieu trong `main.py` cho nhanh buy-rules reload failure path
+- Tests: 37 passed (`pytest tests/ -v`)
+
 ---
 
 **Cập nhật cuối:** 2026-04-19
 **Trạng thái:** ✅ Core Version Ready
+### Session 2026-04-19 (Comment Log + Dead API Cleanup)
+
+- Lam gi: tiep tuc don comment/log thua va quet dead code toan repo
+- Ket qua: gon `main.py`, `launcher_ui.py`, bo `discover_comp_files` khoi `__all__`, bo `GameStateMachine.get_status()`
+- Ket qua: rut gon `input_handler.py` ve public API core dang duoc dung; bo session limiter va mouse helpers khong co caller
+- Ket qua: don signature thua (`EconomyEngine.build_plan`, `capture_snapshot`, `GameStateMachine.__init__`)
+- Tests: 37 passed (`pytest tests/ -v`)
+### Session 2026-04-19 (Config Vision API Cleanup)
+
+- Lam gi: tiep tuc don comment/noise trong `config.py`, `vision_core.py` va audit package export
+- Ket qua: bo tham so helper thua trong `config.py`, bo `use_cache` thua trong `capture_core_snapshot()`
+- Ket qua: don docstring/comment cu trong `vision_core.py`, bo alias export du `ACCEPT_BUTTON_THRESHOLD` trong `vision/__init__.py`
+- Tests: 37 passed (`pytest tests/ -v`)
+
+### Session 2026-04-19 (Logging + Vision API Polish)
+
+- Lam gi: tiep tuc don comment/log noise va audit public API trong core modules
+- Ket qua: chuyen print noi bo sang logging o oard.py, config.py, ision_core.py`r
+- Ket qua: gon ision/__init__.py ve compatibility layer sach hon, dung relative submodule import
+- Ket qua: bo cac marker comment # Module public API con lai trong core packages
+- Notes: giu input_handler.py dry-run print va giu vision compatibility surface de tranh regression
+- Tests: 37 passed (pytest tests/ -v)
+
+
+### Session 2026-04-19 (Shop Scan + Auto-Buy Speed Upgrade)
+
+- Lam gi: tach shop-only capture path va toi uu scan/mua shop theo buy_targets
+- Ket qua: them capture_shop_snapshot() va doi game loop sang 3 muc capture core/shop/full
+- Ket qua: them cache cho filtered/scaled templates, OCR dung strong-hit early stop, chi detect cost cho slot da nhan dien
+- Ket qua: auto-buy giu guard an toan: skip khi khong du gold hoac slot cost lech config cost
+- Ket qua: them test cho shop capture, cost filtering, va final full capture chi khi can positioning
+- Tests: 43 passed (pytest tests/ -v)
+
+
+### Session 2026-04-20 (Fast Buy Relaxed Guards + Perf Timing)
+
+- Lam gi: bo verify cost check va bo gate bench/board space trong auto-buy theo yeu cau
+- Ket qua: bot chi can uy_targets khop va du gold la se click mua; van giu cap copies va target filter
+- Ket qua: them slow-path perf log cho capture_*, ead_shop, va uy_from_shop`r
+- Ket qua: giam REALTIME_SHOP_TICK_INTERVAL tu  .8s xuong  .6s de mua nhanh hon trong planning
+- Ket qua: don them docstring/noise nho o launcher_ui.py`r
+- Tests: 43 passed (pytest tests/ -v)
+

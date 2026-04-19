@@ -10,16 +10,18 @@ Supports dynamic resolution scaling when calibration.json is not available.
 from __future__ import annotations
 
 import json
+import logging
 import os
 
 import ctypes.wintypes
 
 
 CALIBRATION_FILE = os.path.join(os.path.dirname(__file__), "calibration.json")
+logger = logging.getLogger(__name__)
+
 CORE_CALIBRATION_KEYS = (
     "shop_slots",
     "bench_slots",
-    "item_bench_slots",
     "board_top_left",
     "board_bottom_right",
     "hex_width",
@@ -35,7 +37,6 @@ OPTIONAL_CALIBRATION_KEYS = (
     "hp_region",
 )
 
-# Base resolution for defaults
 BASE_RESOLUTION = (1920, 1080)
 
 DEFAULT_SHOP_SLOTS = [
@@ -56,18 +57,6 @@ DEFAULT_BENCH_SLOTS = [
     (1275, 820),
     (1380, 820),
 ]
-DEFAULT_ITEM_BENCH_SLOTS = [
-    (225, 860),
-    (283, 860),
-    (341, 860),
-    (399, 860),
-    (457, 860),
-    (515, 860),
-    (573, 860),
-    (631, 860),
-    (689, 860),
-    (747, 860),
-]
 
 DEFAULT_BOARD_TOP_LEFT = (420, 450)
 DEFAULT_HEX_WIDTH = 105
@@ -86,7 +75,6 @@ REFRESH_SHOP_BUTTON = (390, 985)
 LOCK_SHOP_BUTTON = (330, 1045)
 
 
-# Resolution scaling factor cache
 _current_resolution: tuple[int, int] | None = None
 _scale_factor: float = 1.0
 
@@ -178,7 +166,7 @@ def _load_calibration() -> dict:
             return {}
         return data
     except (OSError, json.JSONDecodeError) as exc:
-        print(f"Warning: failed to load calibration.json: {exc}")
+        logger.warning("Failed to load calibration.json: %s", exc)
         return {}
 
 
@@ -186,7 +174,6 @@ CALIBRATION = _load_calibration()
 
 SHOP_SLOTS = _as_slot_list(CALIBRATION.get("shop_slots"), 5, DEFAULT_SHOP_SLOTS)
 BENCH_SLOTS = _as_slot_list(CALIBRATION.get("bench_slots"), 9, DEFAULT_BENCH_SLOTS)
-ITEM_BENCH_SLOTS = _as_slot_list(CALIBRATION.get("item_bench_slots"), 10, DEFAULT_ITEM_BENCH_SLOTS)
 
 _board_geometry = derive_board_geometry(
     board_top_left=_as_point(CALIBRATION.get("board_top_left"), DEFAULT_BOARD_TOP_LEFT),
@@ -316,15 +303,6 @@ def get_bench_slot_center(slot_index: int) -> tuple[int, int]:
     return BENCH_SLOTS[slot_index]
 
 
-def get_item_bench_slot_center(slot_index: int) -> tuple[int, int]:
-    """Get the centre pixel coord of an item bench slot (0-9)."""
-    if slot_index < 0 or slot_index > 9:
-        raise ValueError(f"Invalid item bench slot: {slot_index}")
-    return ITEM_BENCH_SLOTS[slot_index]
-
-
-# === Resolution Detection ===
-
 def get_screen_resolution() -> tuple[int, int]:
     """Get the current screen resolution using Windows API.
 
@@ -431,7 +409,6 @@ def get_resolution_config() -> dict[str, tuple[int, int] | float | None]:
     }
 
 
-# Module public API
 __all__ = [
     "CALIBRATION_FILE",
     "CORE_CALIBRATION_KEYS",
@@ -439,7 +416,6 @@ __all__ = [
     "BASE_RESOLUTION",
     "DEFAULT_SHOP_SLOTS",
     "DEFAULT_BENCH_SLOTS",
-    "DEFAULT_ITEM_BENCH_SLOTS",
     "DEFAULT_BOARD_TOP_LEFT",
     "DEFAULT_HEX_WIDTH",
     "DEFAULT_HEX_HEIGHT",
@@ -459,7 +435,6 @@ __all__ = [
     "get_board_hex_coords",
     "get_shop_slot_center",
     "get_bench_slot_center",
-    "get_item_bench_slot_center",
     "get_screen_resolution",
     "get_scale_factor",
     "scale_coordinate",

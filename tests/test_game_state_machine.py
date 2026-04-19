@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from bot_types import BoardUnitVision, EconomyPlan, GamePhase, PositioningPlan, UISnapshot
 from game_state import GameStateMachine
@@ -30,8 +30,7 @@ def _build_comp(carry: str = "KaiSa", strategy: str = "fast_8") -> dict:
 
 class GameStateMachineTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.game = GameStateMachine(_build_comp(), champion_templates={})
-        self.game.last_economy_plan = EconomyPlan(strategy="fast_8", hold_gold=0)
+        self.game = GameStateMachine(_build_comp())
 
     def test_configure_buy_rules_updates_active_targets(self) -> None:
         self.game.configure_buy_rules(
@@ -68,7 +67,45 @@ class GameStateMachineTests(unittest.TestCase):
         mock_click.assert_called_once()
 
     @patch("game_state.inp.click")
-    def test_buy_from_shop_skips_when_bench_and_board_full(self, mock_click) -> None:
+    def test_buy_from_shop_skips_when_gold_is_insufficient(self, mock_click) -> None:
+        snapshot = UISnapshot(
+            phase=GamePhase.PLANNING,
+            in_game=True,
+            gold=2,
+            level=5,
+            board_occupancy=4,
+            shop=["KaiSa", None, None, None, None],
+            shop_costs=[3, 0, 0, 0, 0],
+            bench=[None] * 9,
+        )
+
+        bought_units, remaining_gold = self.game._buy_from_shop(snapshot, current_gold=2)
+
+        self.assertEqual(bought_units, [])
+        self.assertEqual(remaining_gold, 2)
+        mock_click.assert_not_called()
+
+    @patch("game_state.inp.click")
+    def test_buy_from_shop_buys_even_when_detected_cost_mismatches_config(self, mock_click) -> None:
+        snapshot = UISnapshot(
+            phase=GamePhase.PLANNING,
+            in_game=True,
+            gold=10,
+            level=5,
+            board_occupancy=4,
+            shop=["KaiSa", None, None, None, None],
+            shop_costs=[1, 0, 0, 0, 0],
+            bench=[None] * 9,
+        )
+
+        bought_units, remaining_gold = self.game._buy_from_shop(snapshot, current_gold=10)
+
+        self.assertEqual(bought_units, ["KaiSa"])
+        self.assertEqual(remaining_gold, 9)
+        mock_click.assert_called_once()
+
+    @patch("game_state.inp.click")
+    def test_buy_from_shop_buys_when_bench_and_board_full_if_target_matches(self, mock_click) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
             in_game=True,
@@ -82,9 +119,9 @@ class GameStateMachineTests(unittest.TestCase):
 
         bought_units, remaining_gold = self.game._buy_from_shop(snapshot, current_gold=10)
 
-        self.assertEqual(bought_units, [])
-        self.assertEqual(remaining_gold, 10)
-        mock_click.assert_not_called()
+        self.assertEqual(bought_units, ["KaiSa"])
+        self.assertEqual(remaining_gold, 7)
+        mock_click.assert_called_once()
 
     def test_carry_completion_target_defaults_to_two_star_for_fast8(self) -> None:
         self.game.copies_owned["KaiSa"] = 2
@@ -163,6 +200,81 @@ class GameStateMachineTests(unittest.TestCase):
 
         self.assertTrue(new_round)
         self.assertEqual(self.game.round_count, 1)
+
+    def test_execute_shop_cycle_uses_full_capture_for_final_snapshot_when_requested(self) -> None:
+        snapshot = UISnapshot(
+            phase=GamePhase.PLANNING,
+            in_game=True,
+            gold=10,
+            level=5,
+            shop=["KaiSa", None, None, None, None],
+        )
+        shop_snapshot = UISnapshot(
+            phase=GamePhase.SHOPPING,
+            in_game=True,
+            gold=10,
+            level=5,
+            shop=["KaiSa", None, None, None, None],
+        )
+        full_snapshot = UISnapshot(
+            phase=GamePhase.POSITIONING,
+            in_game=True,
+            gold=10,
+            level=5,
+            board_units=[BoardUnitVision(row=3, col=3)],
+        )
+
+        shop_capture = Mock(return_value=(None, shop_snapshot))
+        full_capture = Mock(return_value=(None, full_snapshot))
+
+        with patch.object(
+            self.game,
+            "_buy_from_shop",
+            return_value=([], 10),
+        ):
+            final_snapshot, _latest_shop = self.game._execute_shop_cycle(
+                snapshot,
+                shop_capture,
+                full_capture,
+                EconomyPlan(),
+            )
+
+        full_capture.assert_called_once()
+        self.assertIs(final_snapshot, full_snapshot)
+
+    def test_execute_shop_cycle_skips_full_capture_when_not_requested(self) -> None:
+        snapshot = UISnapshot(
+            phase=GamePhase.PLANNING,
+            in_game=True,
+            gold=10,
+            level=5,
+            shop=["KaiSa", None, None, None, None],
+        )
+        shop_snapshot = UISnapshot(
+            phase=GamePhase.SHOPPING,
+            in_game=True,
+            gold=10,
+            level=5,
+            shop=["KaiSa", None, None, None, None],
+        )
+
+        shop_capture = Mock(return_value=(None, shop_snapshot))
+        full_capture = Mock()
+
+        with patch.object(
+            self.game,
+            "_buy_from_shop",
+            return_value=([], 10),
+        ):
+            final_snapshot, _latest_shop = self.game._execute_shop_cycle(
+                snapshot,
+                shop_capture,
+                None,
+                EconomyPlan(),
+            )
+
+        full_capture.assert_not_called()
+        self.assertIs(final_snapshot, shop_snapshot)
 
     @patch("game_state.inp.drag")
     @patch("game_state.brd.get_board_hex_coords", side_effect=lambda row, col: (row, col))
