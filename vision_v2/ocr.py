@@ -48,19 +48,19 @@ class OCREngine:
     def __init__(
         self,
         lang: str = "en",
-        use_gpu: bool = False,
+        use_textline_orientation: bool = True,
         show_log: bool = False,
     ):
         """
         Initialize OCR engine.
-        
+
         Args:
             lang: Language code ("en" for English, "vi" for Vietnamese)
-            use_gpu: Use GPU acceleration (requires paddlepaddle-gpu)
+            use_textline_orientation: Use text line orientation model
             show_log: Show PaddleOCR logs
         """
         self.lang = lang
-        self.use_gpu = use_gpu
+        self.use_textline_orientation = use_textline_orientation
         self.show_log = show_log
         self._ocr: Optional[PaddleOCR] = None
         
@@ -68,15 +68,15 @@ class OCREngine:
             raise ImportError(
                 "PaddleOCR not installed. Install with: pip install paddlepaddle paddleocr"
             )
-    
+
     @property
     def _paddle_ocr(self) -> PaddleOCR:
         """Lazy-load PaddleOCR instance."""
         if self._ocr is None:
+            # PaddleOCR 3.x API
             self._ocr = PaddleOCR(
-                use_angle_cls=True,
                 lang=self.lang,
-                use_gpu=self.use_gpu,
+                use_textline_orientation=self.use_textline_orientation,
                 show_log=self.show_log,
             )
         return self._ocr

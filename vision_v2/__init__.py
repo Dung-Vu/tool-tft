@@ -69,6 +69,15 @@ from vision_v2.state_machine import (
     get_state_machine,
 )
 
+from vision_v2.strategy import (
+    SimpleStrategy,
+    ItemManager,
+    EconomyConfig,
+    LevelTargets,
+    get_strategy,
+    make_decision,
+)
+
 __version__ = "2.0.0"
 __all__ = [
     # Types
@@ -122,4 +131,11 @@ __all__ = [
     "detect_phase",
     "update_game_state",
     "get_state_machine",
+    # Strategy
+    "SimpleStrategy",
+    "ItemManager",
+    "EconomyConfig",
+    "LevelTargets",
+    "get_strategy",
+    "make_decision",
 ]
