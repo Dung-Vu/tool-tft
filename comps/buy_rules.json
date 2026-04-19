@@ -1,0 +1,12 @@
+{
+    "mode": "replace",
+    "champions": [
+        "Caitlyn",
+        "Aatrox"
+    ],
+    "exclude": [],
+    "priority": [
+        "Caitlyn",
+        "Aatrox"
+    ]
+}

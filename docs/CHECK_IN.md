@@ -6,66 +6,220 @@
 
 ## 🎯 Task Hiện Tại
 
-✅ **Tích hợp Konductor Workflow — HOÀN THÀNH**
+✅ **Archive Non-Core Files — HOÀN THÀNH**
 
-## ✅ Đã Hoàn Thành
+## ✅ Đã Hoàn Thành (Session 2026-04-19)
 
-- [x] Nghiên cứu package konductor-workflow (npm, alphabits.team)
+### Archive Non-Core Files
+
+- [x] Create archive folder structure (`archives/`)
+- [x] Move LCU integration files → `archives/LCU_integration/`
+- [x] Move analytics/debug files → `archives/analytics_debug/`
+- [x] Move calibration/capture tools → `archives/calibration_tools/`
+- [x] Move download scripts → `archives/download_tools/`
+- [x] Move setup/validation → `archives/setup_validation/`
+- [x] Move adhoc test scripts → `archives/test_scripts/`
+- [x] Move vision_v2 → `archives/vision_v2/`
+- [x] Move non-essential docs → `archives/docs/`
+- [x] Update `main.py` — remove archived imports
+- [x] Update `game_state.py` — remove archived imports
+- [x] Fix test — replace Xerath (Set 16) → Bard (Set 17)
+- [x] Move `test_regressions.py` → archive (depends on LCU)
+- [x] All 37 tests passing
+
+### Setup Konductor Workflow (Earlier Session)
+
+- [x] Nghiên cứu package konductor-workflow
 - [x] Tạo cấu trúc folder (`.konductor/memory/`, `docs/`)
 - [x] Tạo `KONDUCTOR.md` — file contract chính
 - [x] Tạo `KONDUCTOR_MEMORY.md` — constraints & anti-patterns
 - [x] Tạo `KONDUCTOR_VISION_ROADMAP.md` — vision & goals
-- [x] Tạo `KONDUCTOR_ADR_HISTORY.md` — 9 architecture decisions
-- [x] Tạo `KONDUCTOR_VERSION.json` — version tracking
-- [x] Tạo `docs/CHECK_IN.md` — file này (theo dõi session)
-- [x] Tạo `docs/CUSTOM_SKILLS.md` — 8 custom skills cho TFT bot
-- [x] Tạo `docs/GUARDRAILS.md` — 9 hard + 6 soft guardrails
-- [x] Tạo `docs/KONDUCTOR_SETUP.md` — hướng dẫn sử dụng
-- [x] Tạo `docs/KONDUCTOR_IMPLEMENTATION.md` — tóm tắt triển khai
-- [x] Cập nhật `AGENTS.md` — thêm section Konductor Workflow
-- [x] Cập nhật `README.md` — thêm intro Konductor + file structure
-- [x] Dọn dẹp folder structure
+- [x] Tạo `KONDUCTOR_ADR_HISTORY.md` — architecture decisions
+- [x] Tạo `docs/CHECK_IN.md` — file này
+- [x] Tạo `docs/CUSTOM_SKILLS.md` — custom skills
+- [x] Tạo `docs/GUARDRAILS.md` — guardrails
 - [x] Dịch documentation sang tiếng Việt
 
 ## 🚧 Đang Làm
 
-Không có — Konductor setup hoàn thành!
+Không có — Archive hoàn thành!
 
 ## 📝 Bước Tiếp Theo
 
-1. Test Konductor workflow với AI agents (Claude, Gemini, Cursor)
-2. Dùng pattern `@KONDUCTOR.md` trong sessions code thực tế
-3. Gom feedback về token optimization
-4. Update memory files khi project phát triển
-5. Thêm ADRs mới cho architecture changes tương lai
+1. Test bot với game thực tế
+2. Verify positioning AI hoạt động đúng
+3. Fine-tune economy thresholds
+4. Thêm champion templates nếu thiếu
 
 ## 🧠 Ghi Chú Session
 
-- Konductor dựa trên Markdown, không cần code
-- Files sống trong repo để AI nhớ lâu
-- 9-step metacognitive loop: load → clarify → check-in → execute → reflect → persist → loop
-- Token optimization: "caveman style" giảm 67% token usage
-- 9 hard guardrails + 6 soft guardrails đã định nghĩa
-- 8 custom skills cho TFT bot workflow
-- 9 ADRs ghi lại architecture decisions
+### Archive Changes
 
-## ⚠️ WIP / Blockers
+- **Files archived:** 30+ files moved to `archives/`
+- **Core files remaining:** 11 Python modules
+- **Tests:** 37 passed (all green)
+- **Simplified:** Removed LCU, analytics, overlay, calibration tools
 
-Không có. System sẵn sàng sử dụng.
+### Project Now Focuses On
 
----
+- Auto mua tướng theo comp config
+- Roll/reroll shop theo economy budget
+- Positioning AI (adaptive, anti-assassin, anti-shroud)
+- Item combination khi có components
+- Economy management (fast-8, slow-roll, panic mode)
 
 ## 📖 Lịch Sử Sessions
 
-### Session 2026-04-19 — Setup Konductor Workflow
+### Session 2026-04-19 (Archive)
+
+- **Làm gì:** Archive non-core files, simplify project
+- **Kết quả:** 30+ files archived, 11 core modules remaining
+- **Bài học:** Focus = better maintainability
+- **Next:** Test with real gameplay
+
+### Session 2026-04-19 (Buy/Roll/Positioning Polish)
+
+- Lam gi: harden game_state cho auto buy, reroll, va sap xep doi hinh
+- Ket qua: them logic bench capacity + board capacity checks, carry roll-stop target, swap reposition
+- Tests: 42 passed (`pytest tests/ -v`)
+- Next: test in-game voi `python main.py --dry-run` va sat behavior trong planning phase
+
+### Session 2026-04-19 (Dynamic Buy Rules)
+
+- Lam gi: tach buy logic khoi comp, ho tro buy-rules JSON + hot-reload
+- Ket qua: them `--buy-rules`, them `config.load_buy_rules()` + `config.resolve_buy_targets()`
+- Notes: co file mau `comps/buy_rules.example.json`
+- Tests: 46 passed (`pytest tests/ -v`)
+
+### Session 2026-04-19 (One-Command Run)
+
+- Lam gi: toi gian hoa khoi dong de chi can `python main.py`
+- Ket qua: auto nap `comps/buy_rules.json` mac dinh, khong can truyen them flag
+- Notes: co the tat buy-rules bang `--buy-rules off`
+- Tests: 46 passed (`pytest tests/ -v`)
+
+### Session 2026-04-19 (Desktop UI Launcher)
+
+- Lam gi: them UI desktop de thao tac bot de hon
+- Ket qua: them `launcher_ui.py` (chon comp, sua buy-rules, start/stop bot, xem log realtime)
+- Notes: UI luu truc tiep vao `comps/buy_rules.json` de bot hot-reload
+- Tests: 46 passed (`pytest tests/ -v`)
+
+### Session 2026-04-19 (UI Viet Hoa + Xoa Auto-Buy)
+
+- Lam gi: doi UI sang tieng Viet, bo sung thao tac xoa tuong khoi auto-buy ro rang
+- Ket qua: co danh sach `auto-buy` rieng + nut `Them`, `Xoa`, `Xoa het`, `Uu tien len/xuong`
+- Notes: hanh vi xoa khong can chinh tay JSON nua
+- Tests: 46 passed (`pytest tests/ -v`)
+
+### Session 2026-04-19 (Auto-Start for Auto Buy)
+
+- Lam gi: bo sung `--auto-start` de bot tu bat AUTO MODE khi khoi dong
+- Ket qua: start tu UI se auto ON, khong can bam F1 nua
+- Notes: UI default doi sang LIVE (`dry-run` mac dinh tat)
+- Tests: 46 passed (`pytest tests/ -v`)
+
+### Session 2026-04-19 (Anti False-Phase Stability)
+
+- Lam gi: chan false detect phase khi khong nhan dien cua so TFT, siet dieu kien tao new round
+- Ket qua: giam carousel/idle dao phase ao, ngan bot chay mua/roll tren snapshot rac
+- Notes: UI start se tu iconify, can dua cua so TFT len foreground de bot hoat dong
+- Tests: 48 passed (`pytest tests/ -v`)
+
+### Session 2026-04-19 (Shop OCR Fallback + Detection Tuning)
+
+- Lam gi: bo phu thuoc `name_coords` cho OCR shop, them fallback crop theo `SHOP_SLOTS`
+- Ket qua: tăng kha nang doc shop khi thieu file calibration OCR, giam false carousel do shop-visible
+- Notes: nap champion templates full + warning neu thieu template cua comp
+- Tests: 48 passed (`pytest tests/ -v`)
+
+### Session 2026-04-19 (Align With test_shop_buy Working Path)
+
+- Lam gi: them mode `shop-ocr-only` + `full-monitor-capture` cho main flow
+- Ket qua: main bot co the chay cung duong detect shop nhu `test_shop_buy.py --ocr-only`
+- Notes: UI them toggle `Shop OCR-only` va `Capture full monitor`
+- Tests: 48 passed (`pytest tests/ -v`)
+
+### Session 2026-04-19 (Planning Trigger Fallback)
+
+- Lam gi: cho phep trigger round khi transition vao planning du OCR stage/timer fail
+- Ket qua: bot van chay mua/roll mot lan moi lan vao planning, khong bi spam lap trong cung planning
+- Notes: giam log spam do round_key ao khi OCR yeu
+- Tests: 49 passed (`pytest tests/ -v`)
+
+### Session 2026-04-19 (Shop OCR Multi-Region Recovery)
+
+- Lam gi: harden OCR shop de khong phu thuoc duy nhat vao `name_coords.py`
+- Ket qua: them OCR multi-region per slot + fuzzy normalize ten tuong + fallback template khi OCR-only ra toan `None`
+- Notes: fix case log `Shop scan: no matches` du shop hien thi
+- Tests: 49 passed (`pytest tests/ -v`)
+
+### Session 2026-04-19 (Apply User Name Coordinates)
+
+- Lam gi: ap dung toa do OCR name theo tung slot user cung cap
+- Ket qua: them `name_coords.py` tai repo root + ho tro `NAME_SLOT_REGIONS` trong `vision_core.py`
+- Notes: loader uu tien path theo module dir de khong phu thuoc CWD khi chay tu UI
+- Tests: pending
+
+### Session 2026-04-19 (Opportunistic Buy When Gold OCR Fails)
+
+- Lam gi: bo sung fallback mua tuong khi OCR vang fail (`gold=-1`)
+- Ket qua: neu shop da detect va champ nam trong `buy_targets`, bot van click mua du economy OCR khong co du lieu
+- Notes: khong mo rong buy XP/reroll trong mode nay de tranh hanh vi hung hang
+- Tests: pending
+
+### Session 2026-04-19 (Buy Target Diagnostics)
+
+- Lam gi: them log chan doan buy-target tai startup va trong moi vong shop
+- Ket qua: log ro rang khi shop khong co tuong thuoc danh sach mua
+- Notes: giam nham lan bot khong mua do OCR voi bot khong mua do target filter
+- Tests: pending
+
+### Session 2026-04-19 (UI Auto-Buy Mode Safety)
+
+- Lam gi: giam nham lan `mode=comp` khien danh sach auto-buy bi bo qua
+- Ket qua: them tuong tu UI se tu doi mode sang `merge`; log canh bao ro nghia mode khi save/start
+- Notes: huong dan user chuyen `merge/replace` neu muon mua theo danh sach custom
+- Tests: pending
+
+### Session 2026-04-19 (UI Simplify + Bigger Log)
+
+- Lam gi: thiet ke lai `launcher_ui.py` theo huong toi gian, de thao tac nhanh
+- Ket qua: bo controls nang cao thua, giu luong chinh (chon comp, mode, auto-buy, start/stop)
+- Ket qua: log frame lon hon, font lon hon (`Consolas 12`), them nut `Xoa log` + horizontal scroll
+- Notes: command start UI gioi han vao path de mac dinh on dinh (`--auto-start`, tuy chon `--dry-run`)
+- Tests: pending
+
+### Session 2026-04-19 (Safer Opportunistic Buy + OCR Filter)
+
+- Lam gi: giam false-buy khi OCR ten/cost khong chac chan
+- Ket qua: opportunistic mode chi mua khi slot cost detect duoc va khop expected cost champion
+- Ket qua: tang nguong OCR champion + siet fuzzy matching cutoff
+- Ket qua: UI save buy-rules tu dong doi sang `replace` neu user dang dung danh sach custom
+- Tests: pending
+
+### Session 2026-04-19 (Realtime Shop Tick)
+
+- Lam gi: bo sung scan/mua shop lien tuc trong planning thay vi cho round trigger duy nhat
+- Ket qua: them `run_realtime_shop_tick()` trong `GameStateMachine`
+- Ket qua: `main.py` them realtime polling moi `1.2s` voi snapshot lightweight (skip board/items)
+- Ket qua: toi uu OCR shop giam so lan `readtext` moi slot
+- Tests: pending
+
+### Session 2026-04-19 (Faster Realtime Tick)
+
+- Lam gi: giam `REALTIME_SHOP_TICK_INTERVAL` tu `1.2s` xuong `0.8s`
+- Ket qua: bot scan/mua shop nhanh hon trong planning
+- Notes: tang responsiveness, doi lai CPU load cao hon nhe
+- Tests: pending
+
+### Session 2026-04-19 (Konductor Setup)
 
 - **Làm gì:** Nghiên cứu và cài đặt Konductor Workflow
-- **Kết quả:** 10 files tạo mới, 7 files di chuyển, 4 files xóa
-- **Bài học:** Konductor không phải automation tool, là hệ thống documentation
-- **Next:** Bắt đầu code feature mới
+- **Kết quả:** 10 files tạo mới
+- **Bài học:** Konductor là hệ thống documentation, không automation
 
 ---
 
-**Cập nhật cuối:** 2026-04-19  
-**Check-in tiếp theo:** Trước phiên code tiếp theo  
-**Trạng thái:** ✅ Konductor Workflow Sẵn Sàng
+**Cập nhật cuối:** 2026-04-19
+**Trạng thái:** ✅ Core Version Ready

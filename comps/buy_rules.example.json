@@ -1,0 +1,15 @@
+{
+    "mode": "merge",
+    "champions": [
+        "KaiSa",
+        "BelVeth"
+    ],
+    "exclude": [
+        "Leona"
+    ],
+    "priority": [
+        "BelVeth",
+        "KaiSa",
+        "Jax"
+    ]
+}

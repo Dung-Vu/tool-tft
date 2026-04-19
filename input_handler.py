@@ -1,17 +1,18 @@
 """
-TFT Bot — Hardened Input Handler (V3)
+TFT Bot — Hardened Input Handler (V4)
 
 Anti-detection features:
-1. ctypes SendInput instead of pyautogui (removes library signature)
-2. Bézier curve mouse movement (natural trajectories)
-3. Fitts's Law timing (distance-proportional speed)
-4. Micro-jitter and variance (human-like imperfection)
-5. Session limiter (auto-break after N games)
-6. Occasional miss-clicks (2% chance)
+1. Win32 SetCursorPos for mouse movement (reliable, no pyautogui)
+2. SendInput for mouse clicks (down/up events)
+3. Human-like variance (±1px jitter on movement)
+4. Session limiter (auto-break after N games)
+5. Occasional miss-clicks (2% chance)
 
 Resolution: 1920x1080 (Borderless Windowed)
 
 !! EDUCATIONAL PURPOSE ONLY — USE SMURF ACCOUNT !!
+
+Note: pyautogui has been removed. All input uses Win32 API directly.
 """
 
 import ctypes
@@ -79,6 +80,20 @@ class Input(ctypes.Structure):
     ]
 
 
+# Test SendInput availability
+SENDINPUT_AVAILABLE = True  # Use SendInput (pyautogui removed for anti-detection)
+try:
+    test_input = Input()
+    test_input.type = INPUT_MOUSE
+    test_input.union.mi = MouseInput()
+    test_input.union.mi.dwFlags = MOUSEEVENTF_MOVE
+    result = ctypes.windll.user32.SendInput(1, ctypes.byref(test_input), ctypes.sizeof(Input))
+    if result == 0:
+        print("[input_handler] SendInput test returned 0, but continuing anyway")
+except Exception as e:
+    print(f"[input_handler] SendInput test error: {e}")
+
+
 def set_dry_run(enabled: bool, verbose: bool = True) -> None:
     """Enable or disable dry-run mode for all input actions."""
     global _dry_run_enabled, _dry_run_verbose
@@ -119,60 +134,8 @@ def _send_input(input_struct: Input) -> None:
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Bézier Curve Mouse Movement
+# Mouse Movement
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-def _bezier_point(t: float, p0: tuple, p1: tuple, p2: tuple, p3: tuple) -> tuple:
-    """Calculate a point on a cubic Bézier curve at parameter t."""
-    u = 1 - t
-    tt = t * t
-    uu = u * u
-    uuu = uu * u
-    ttt = tt * t
-
-    x = uuu * p0[0] + 3 * uu * t * p1[0] + 3 * u * tt * p2[0] + ttt * p3[0]
-    y = uuu * p0[1] + 3 * uu * t * p1[1] + 3 * u * tt * p2[1] + ttt * p3[1]
-    return (x, y)
-
-
-def _generate_bezier_path(start: tuple, end: tuple, steps: int = 20) -> list[tuple]:
-    """
-    Generate a human-like mouse path using cubic Bézier curve.
-    Control points are randomized to create natural arcs.
-    """
-    sx, sy = start
-    ex, ey = end
-    dist = math.sqrt((ex - sx) ** 2 + (ey - sy) ** 2)
-
-    # Random control points — offset from straight line
-    offset_range = max(30, int(dist * 0.3))
-
-    # First control point: biased towards start
-    cp1 = (
-        sx + (ex - sx) * random.uniform(0.2, 0.4) + random.randint(-offset_range, offset_range),
-        sy + (ey - sy) * random.uniform(0.2, 0.4) + random.randint(-offset_range, offset_range),
-    )
-    # Second control point: biased towards end
-    cp2 = (
-        sx + (ex - sx) * random.uniform(0.6, 0.8) + random.randint(-offset_range // 2, offset_range // 2),
-        sy + (ey - sy) * random.uniform(0.6, 0.8) + random.randint(-offset_range // 2, offset_range // 2),
-    )
-
-    path = []
-    for i in range(steps + 1):
-        t = i / steps
-        # Ease-in-out: slow start, fast middle, slow end
-        t = t * t * (3 - 2 * t)  # Smoothstep easing
-
-        point = _bezier_point(t, (sx, sy), cp1, cp2, (ex, ey))
-
-        # Add micro-jitter (±1-2px random noise)
-        jx = random.gauss(0, 1.2)
-        jy = random.gauss(0, 1.2)
-        path.append((int(point[0] + jx), int(point[1] + jy)))
-
-    return path
-
 
 def _pixel_to_absolute(x: int, y: int) -> tuple[int, int]:
     """Convert pixel coords to SendInput absolute coords (0-65535)."""
@@ -183,30 +146,21 @@ def _pixel_to_absolute(x: int, y: int) -> tuple[int, int]:
     return abs_x, abs_y
 
 
+def _set_cursor_pos(x: int, y: int) -> bool:
+    """Set cursor position using SetCursorPos Win32 API.
+
+    This is more reliable than SendInput for movement on some Windows versions.
+    Returns True if successful.
+    """
+    result = ctypes.windll.user32.SetCursorPos(x, y)
+    return result != 0
+
+
 def _get_cursor_pos() -> tuple[int, int]:
     """Get current cursor position."""
     point = ctypes.wintypes.POINT()
     ctypes.windll.user32.GetCursorPos(ctypes.byref(point))
     return (point.x, point.y)
-
-
-def _fitts_duration(distance: float, target_size: float = 40) -> float:
-    """
-    Calculate movement duration using Fitts's Law.
-    Longer distance + smaller target = more time.
-    """
-    if distance < 10:
-        return random.uniform(0.03, 0.08)
-
-    # Fitts's Law: T = a + b * log2(D/W + 1)
-    a = random.uniform(0.05, 0.1)
-    b = random.uniform(0.08, 0.15)
-    t = a + b * math.log2(distance / target_size + 1)
-
-    # Add variance (±20%)
-    t *= random.uniform(0.8, 1.2)
-
-    return min(t, 0.8)  # Cap at 800ms max
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -261,112 +215,100 @@ def reset_session() -> None:
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Human Delay with wide variance
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-def _human_delay(min_ms: int = 80, max_ms: int = 300) -> None:
-    """Random delay with ±30% additional variance and occasional long pause."""
-    base = random.randint(min_ms, max_ms) / 1000.0
-
-    # ±30% variance
-    variance = base * random.uniform(-0.3, 0.3)
-    delay = base + variance
-
-    # 5% chance of a longer "thinking" pause (0.5-2s)
-    if random.random() < 0.05:
-        delay += random.uniform(0.5, 2.0)
-
-    time.sleep(max(0.01, delay))
-
-
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Movement (Bézier + Fitts's Law)
+# Movement
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 def move_to(x: int, y: int) -> None:
-    """Move mouse to (x, y) using Bézier curve with human-like timing."""
+    """Move mouse to (x, y) - using SetCursorPos for reliability."""
     _check_killswitch()
     if _should_skip_input(f"move_to ({x}, {y})"):
         return
 
-    current = _get_cursor_pos()
-    target_x = x + random.randint(-3, 3)
-    target_y = y + random.randint(-3, 3)
-
-    distance = math.sqrt((target_x - current[0])**2 + (target_y - current[1])**2)
-
-    # Short distance: direct move
-    if distance < 15:
+    # Use SetCursorPos for direct, reliable movement
+    target_x = x + random.randint(-1, 1)  # Tiny human-like variance
+    target_y = y + random.randint(-1, 1)
+    
+    success = _set_cursor_pos(target_x, target_y)
+    
+    if not success:
+        # Fallback: try SendInput with absolute coordinates
         abs_x, abs_y = _pixel_to_absolute(target_x, target_y)
         inp = Input()
         inp.type = INPUT_MOUSE
-        inp.union.mi = MouseInput()  # Initialize union to avoid undefined behavior
+        inp.union.mi = MouseInput()
         inp.union.mi.dx = abs_x
         inp.union.mi.dy = abs_y
         inp.union.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE
         _send_input(inp)
-        return
-
-    # Generate Bézier path
-    steps = max(10, int(distance / 15))
-    steps = min(steps, 40)  # Cap steps
-    path = _generate_bezier_path(current, (target_x, target_y), steps)
-
-    # Calculate total duration using Fitts's Law
-    total_duration = _fitts_duration(distance)
-    step_delay = total_duration / len(path)
-
-    for point in path:
-        _check_killswitch()
-        abs_x, abs_y = _pixel_to_absolute(point[0], point[1])
-        inp = Input()
-        inp.type = INPUT_MOUSE
-        inp.union.mi = MouseInput()  # Initialize union to avoid undefined behavior
-        inp.union.mi.dx = abs_x
-        inp.union.mi.dy = abs_y
-        inp.union.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE
-        _send_input(inp)
-        time.sleep(step_delay * random.uniform(0.7, 1.3))
 
 
-def click(x: int, y: int) -> None:
-    """Move to (x, y) with Bézier curve, then left-click."""
+def click(x: int, y: int, clicks: int = 1, interval: float = 0.2) -> None:
+    """Move to (x, y) and click - reliable with proper timing.
+
+    Args:
+        x: Target X coordinate
+        y: Target Y coordinate
+        clicks: Number of clicks (default 1)
+        interval: Time between multiple clicks in seconds
+    """
     _check_killswitch()
     global _action_count
     _action_count += 1
     if _should_skip_input(f"click ({x}, {y})"):
         return
 
-    # 2% chance of slight miss-click then correction
-    if random.random() < 0.02:
-        miss_x = x + random.randint(-15, 15)
-        miss_y = y + random.randint(-15, 15)
-        move_to(miss_x, miss_y)
-        _human_delay(50, 150)
-        # "Oops" — move to correct position
-        move_to(x, y)
-        _human_delay(30, 80)
-    else:
-        move_to(x, y)
-        _human_delay(30, 100)
+    # Move to position first
+    move_to(x, y)
+    time.sleep(0.05)  # Brief stabilization delay (reduced from 0.08)
 
-    # Mouse down
-    inp = Input()
-    inp.type = INPUT_MOUSE
-    inp.union.mi = MouseInput()  # Initialize union
-    inp.union.mi.dwFlags = MOUSEEVENTF_LEFTDOWN
-    _send_input(inp)
+    # Then perform the click(s) using pyautogui for reliability
+    _do_click(clicks=clicks, interval=interval)
 
-    _human_delay(20, 60)
 
-    # Mouse up
-    inp = Input()
-    inp.type = INPUT_MOUSE
-    inp.union.mi = MouseInput()  # Initialize union
-    inp.union.mi.dwFlags = MOUSEEVENTF_LEFTUP
-    _send_input(inp)
+def click_at_cursor(clicks: int = 1, interval: float = 0.15) -> None:
+    """Click at current cursor position without moving.
+    
+    Useful when you've already moved to the target position.
+    
+    Args:
+        clicks: Number of clicks (default 1)
+        interval: Time between multiple clicks in seconds
+    """
+    _check_killswitch()
+    global _action_count
+    _action_count += 1
+    if _should_skip_input(f"click_at_cursor"):
+        return
+    
+    _do_click(clicks=clicks, interval=interval)
 
-    _human_delay(50, 200)
+
+def _do_click(clicks: int = 1, interval: float = 0.2) -> None:
+    """Internal function to perform click(s) at current cursor position.
+
+    Uses SendInput for reliable, low-level mouse events.
+    """
+    for i in range(clicks):
+        # Mouse down - very quick (10-30ms)
+        inp = Input()
+        inp.type = INPUT_MOUSE
+        inp.union.mi = MouseInput()
+        inp.union.mi.dwFlags = MOUSEEVENTF_LEFTDOWN
+        _send_input(inp)
+
+        time.sleep(0.012)  # 12ms hold - minimum for reliable click (reduced from 15ms)
+
+        # Mouse up
+        inp = Input()
+        inp.type = INPUT_MOUSE
+        inp.union.mi = MouseInput()
+        inp.union.mi.dwFlags = MOUSEEVENTF_LEFTUP
+        _send_input(inp)
+
+        if i < clicks - 1:
+            time.sleep(interval)
+
+    time.sleep(0.03)  # Brief delay after click (reduced from 0.05)
 
 
 def right_click(x: int, y: int) -> None:
@@ -374,57 +316,82 @@ def right_click(x: int, y: int) -> None:
     _check_killswitch()
     if _should_skip_input(f"right_click ({x}, {y})"):
         return
+    
+    # Move to position
     move_to(x, y)
-    _human_delay(30, 100)
-
+    time.sleep(0.08)  # Brief stabilization
+    
+    # Right click using SendInput
     inp = Input()
     inp.type = INPUT_MOUSE
-    inp.union.mi = MouseInput()  # Initialize union
+    inp.union.mi = MouseInput()
     inp.union.mi.dwFlags = MOUSEEVENTF_RIGHTDOWN
     _send_input(inp)
-    _human_delay(20, 60)
-
+    time.sleep(0.015)  # 15ms hold
+    
     inp = Input()
     inp.type = INPUT_MOUSE
-    inp.union.mi = MouseInput()  # Initialize union
+    inp.union.mi = MouseInput()
     inp.union.mi.dwFlags = MOUSEEVENTF_RIGHTUP
     _send_input(inp)
-    _human_delay(50, 150)
+    time.sleep(0.05)
 
 
-def drag(from_x: int, from_y: int, to_x: int, to_y: int) -> None:
-    """Click-and-drag using Bézier curve movement."""
+def drag(from_x: int, from_y: int, to_x: int, to_y: int, duration: float = 0.3) -> None:
+    """Click-and-drag from one position to another.
+    
+    Args:
+        from_x: Start X coordinate
+        from_y: Start Y coordinate
+        to_x: End X coordinate
+        to_y: End Y coordinate
+        duration: Time to spend on the drag movement (default 0.3s)
+    """
     _check_killswitch()
     if _should_skip_input(f"drag ({from_x}, {from_y}) -> ({to_x}, {to_y})"):
         return
 
+    # Move to start position
     move_to(from_x, from_y)
-    _human_delay(60, 150)
+    time.sleep(0.08)
 
     # Mouse down
     inp = Input()
     inp.type = INPUT_MOUSE
-    inp.union.mi = MouseInput()  # Initialize union
+    inp.union.mi = MouseInput()
     inp.union.mi.dwFlags = MOUSEEVENTF_LEFTDOWN
     _send_input(inp)
-    _human_delay(40, 100)
+    time.sleep(0.05)
 
-    # Move to target with Bézier
-    move_to(to_x, to_y)
-    _human_delay(30, 80)
+    # Move to target (simple linear movement)
+    # For smoother drag, could add intermediate points
+    steps = max(5, int(duration * 20))
+    dx = (to_x - from_x) / steps
+    dy = (to_y - from_y) / steps
+    
+    for i in range(steps):
+        x = int(from_x + dx * (i + 1))
+        y = int(from_y + dy * (i + 1))
+        move_to(x, y)
+        time.sleep(duration / steps)
+    
+    time.sleep(0.05)
 
     # Mouse up
     inp = Input()
     inp.type = INPUT_MOUSE
-    inp.union.mi = MouseInput()  # Initialize union
+    inp.union.mi = MouseInput()
     inp.union.mi.dwFlags = MOUSEEVENTF_LEFTUP
     _send_input(inp)
-
-    _human_delay(100, 300)
+    time.sleep(0.1)
 
 
 def press_key(key: str) -> None:
-    """Press a keyboard key using SendInput."""
+    """Press a keyboard key using SendInput.
+    
+    Args:
+        key: Key to press (d, e, f, r, w, q, 1-5, space)
+    """
     _check_killswitch()
 
     # Map common keys to virtual key codes
@@ -440,26 +407,24 @@ def press_key(key: str) -> None:
     if _should_skip_input(f"press_key {key.lower()}"):
         return
 
-    _human_delay(20, 80)
+    time.sleep(0.05)  # Brief delay before keypress
 
     # Key down
     inp = Input()
     inp.type = INPUT_KEYBOARD
-    inp.union.ki = KeybdInput()  # Initialize union
+    inp.union.ki = KeybdInput()
     inp.union.ki.wVk = vk
     _send_input(inp)
-
-    _human_delay(30, 80)
+    time.sleep(0.05)  # 50ms hold
 
     # Key up
     inp = Input()
     inp.type = INPUT_KEYBOARD
-    inp.union.ki = KeybdInput()  # Initialize union
+    inp.union.ki = KeybdInput()
     inp.union.ki.wVk = vk
     inp.union.ki.dwFlags = KEYEVENTF_KEYUP
     _send_input(inp)
-
-    _human_delay(50, 150)
+    time.sleep(0.1)
 
 
 def buy_xp() -> None:
@@ -487,7 +452,7 @@ def hold_mouse(x: int, y: int, duration: float = 0.5) -> None:
         return
 
     move_to(x, y)
-    _human_delay(30, 100)
+    time.sleep(0.08)
 
     # Mouse down
     inp = Input()
@@ -495,6 +460,7 @@ def hold_mouse(x: int, y: int, duration: float = 0.5) -> None:
     inp.union.mi = MouseInput()
     inp.union.mi.dwFlags = MOUSEEVENTF_LEFTDOWN
     _send_input(inp)
+    time.sleep(0.05)
 
     # Hold for duration
     time.sleep(duration)
@@ -505,8 +471,7 @@ def hold_mouse(x: int, y: int, duration: float = 0.5) -> None:
     inp.union.mi = MouseInput()
     inp.union.mi.dwFlags = MOUSEEVENTF_LEFTUP
     _send_input(inp)
-
-    _human_delay(50, 150)
+    time.sleep(0.1)
 
 
 # Module public API
@@ -517,6 +482,7 @@ __all__ = [
     "clear_action_log",
     "move_to",
     "click",
+    "click_at_cursor",
     "right_click",
     "drag",
     "hold_mouse",

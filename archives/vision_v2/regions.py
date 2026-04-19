@@ -66,6 +66,9 @@ def detect_shop_slots(screenshot: np.ndarray) -> tuple[int, int, list[tuple[int,
     """
     Detect shop slots (5 horizontal slots at bottom).
     
+    For 1920x1080: Use hardcoded positions (reliable)
+    For other resolutions: Try auto-detect
+    
     Args:
         screenshot: Full screenshot
     
@@ -74,11 +77,25 @@ def detect_shop_slots(screenshot: np.ndarray) -> tuple[int, int, list[tuple[int,
     """
     height, width = screenshot.shape[:2]
     
+    # For 1920x1080 (standard): Use hardcoded positions
+    if width == 1920 and height == 1080:
+        # Shop slots positions for 1920x1080 (calibrated)
+        shop_y = 842
+        slot_width = 106
+        slot_height = 158
+        slot_spacing = 18
+        start_x = 525
+        
+        shop_slots = []
+        for i in range(5):
+            x = start_x + i * (slot_width + slot_spacing)
+            shop_slots.append((x, shop_y, x + slot_width, shop_y + slot_height))
+        
+        return shop_y, shop_slots
+    
+    # For other resolutions: Auto-detect (fallback)
     # Shop is typically in bottom 25% of screen
     shop_region = screenshot[int(height * 0.75):, :]
-    
-    # Find shop Y by detecting horizontal line of champion frames
-    # Champions have bright borders
     
     if len(shop_region.shape) == 3:
         gray = cv2.cvtColor(shop_region, cv2.COLOR_BGR2GRAY)
@@ -112,7 +129,7 @@ def detect_shop_slots(screenshot: np.ndarray) -> tuple[int, int, list[tuple[int,
     if shop_slots:
         shop_y = sum(s[1] for s in shop_slots) // len(shop_slots)
     else:
-        # Fallback to hardcoded value
+        # Fallback to hardcoded value (scaled)
         shop_y = int(height * 0.78)
     
     return shop_y, shop_slots

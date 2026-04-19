@@ -15,8 +15,11 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes
+import difflib
+import importlib.util
 import json
 import os
+import re
 import time
 
 import cv2
@@ -38,7 +41,7 @@ COST_COLORS_BGR = {
 }
 
 # Vision thresholds - configurable for different environments
-THRESHOLD_CHAMPION_MATCH = 0.65  # Minimum confidence for champion detection
+THRESHOLD_CHAMPION_MATCH = 0.60  # Minimum confidence for champion detection
 THRESHOLD_ITEM_MATCH = 0.46  # Minimum confidence for item detection
 THRESHOLD_DIGIT_MATCH = 0.36  # Minimum confidence for digit OCR
 THRESHOLD_ACCEPT_BUTTON = 0.8  # Minimum confidence for accept button detection
@@ -63,6 +66,10 @@ DEBUG_DIR = "debug_frames"
 # Cache for digit templates (0-9) grouped by size variant.
 # Only 3 groups exist: "default", "large", "small" - fixed memory footprint.
 _digit_template_cache: dict[str, dict[int, np.ndarray]] = {}
+_champion_name_lookup_lower = {
+    champion_name.lower(): champion_name
+    for champion_name in config.CHAMPION_COSTS
+}
 
 
 def _to_local_point(point: tuple[int, int], frame_origin: tuple[int, int] = (0, 0)) -> tuple[int, int]:
@@ -791,23 +798,316 @@ def read_shop(
     champion_templates: dict[str, np.ndarray],
     threshold: float = THRESHOLD_CHAMPION_MATCH,
     frame_origin: tuple[int, int] = (0, 0),
+    use_ocr: bool = True,
+    ocr_reader=None,
+    buy_targets: set[str] | None = None,
+    scales: tuple[float, ...] = (1.0, 0.9),
 ) -> list[str | None]:
-    """Read the 5 shop slots and identify which champion is in each slot."""
+    """Read the 5 shop slots and identify which champion is in each slot.
+
+    Uses template matching by default, with OCR as fallback or primary method.
+
+    Args:
+        screenshot_img: Full screenshot
+        champion_templates: Dict of champion name -> template image
+        threshold: Matching threshold for template matching
+        frame_origin: (x, y) offset for resolution scaling
+        use_ocr: If True, use OCR for detection (fallback to template)
+        ocr_reader: EasyOCR reader instance (optional, created if None)
+        buy_targets: Set of champion names to buy - if provided, only scan these (FAST!)
+        scales: Template scales to try (default: 1.0, 0.9 - reduced for speed)
+
+    Returns:
+        List of 5 champion names (or None if not detected)
+    """
     screenshot_img = _ensure_bgr(screenshot_img)
     results = [None] * 5
 
+    # Pre-filter templates to only buy_targets (MAJOR SPEEDUP!)
+    # If buy_targets provided, only scan ~10 champions instead of 65
+    filtered_templates = champion_templates
+    if buy_targets is not None and buy_targets:
+        filtered_templates = {
+            name: champion_templates[name]
+            for name in buy_targets
+            if name in champion_templates
+        }
+        # If no templates match buy_targets, fall back to all templates
+        if not filtered_templates:
+            filtered_templates = champion_templates
+
+    # Try OCR first if enabled (OCR already filters via _resolve_ocr_champion_name)
+    if use_ocr:
+        try:
+            ocr_results = _read_shop_with_ocr(
+                screenshot_img,
+                ocr_reader,
+                frame_origin,
+                buy_targets=buy_targets,  # Pass buy_targets to OCR for filtering
+            )
+            # Merge OCR results with template matching (OCR takes priority)
+            for i, ocr_name in enumerate(ocr_results):
+                if ocr_name:
+                    results[i] = ocr_name
+        except Exception as e:
+            _log_debug(f"OCR failed: {e}, falling back to template matching")
+
+    # Fill in remaining slots with template matching (using filtered templates!)
     for slot_idx in range(5):
+        if results[slot_idx] is not None:
+            continue  # Already detected by OCR
+
         slot_x, slot_y = brd.SHOP_SLOTS[slot_idx]
         crop = _crop_region(screenshot_img, slot_x, slot_y, half_w=70, half_h=50, frame_origin=frame_origin)
         name, _confidence = _match_name_in_crop(
             crop,
-            champion_templates,
-            scales=(1.0, 0.8, 0.6),
+            filtered_templates,  # Use filtered templates (MUCH faster!)
+            scales=scales,  # Use reduced scales (2 instead of 3)
             threshold=threshold,
         )
         results[slot_idx] = name
 
     return results
+
+
+def _read_shop_with_ocr(
+    screenshot_img: np.ndarray,
+    ocr_reader,
+    frame_origin: tuple[int, int] = (0, 0),
+    buy_targets: set[str] | None = None,
+) -> list[str | None]:
+    """Read shop champions using OCR (EasyOCR).
+
+    Args:
+        screenshot_img: Full screenshot
+        ocr_reader: EasyOCR reader instance
+        frame_origin: (x, y) offset for resolution scaling
+        buy_targets: Set of champion names to buy - if provided, only return matches in this set
+    """
+    if ocr_reader is None:
+        return [None] * 5
+
+    calibrated_regions = _load_shop_name_regions()
+    results: list[str | None] = []
+
+    for slot_index, (slot_x, slot_y) in enumerate(brd.SHOP_SLOTS):
+        candidate_regions: list[tuple[int, int, int, int]] = []
+        if calibrated_regions is not None and slot_index < len(calibrated_regions):
+            candidate_regions.append(calibrated_regions[slot_index])
+
+        # Slot-relative regions as fallback (or when calibration drifts).
+        candidate_regions.extend(
+            [
+                (int(slot_x - 72), int(slot_y - 64), 144, 30),
+                (int(slot_x - 64), int(slot_y - 52), 128, 28),
+                (int(slot_x - 84), int(slot_y - 78), 168, 34),
+            ]
+        )
+
+        best_name: str | None = None
+        best_confidence = 0.0
+
+        for region_x, region_y, region_w, region_h in candidate_regions:
+            name_crop = _crop_absolute_region(
+                screenshot_img,
+                region_x,
+                region_y,
+                region_w,
+                region_h,
+                frame_origin=frame_origin,
+            )
+            if name_crop.size == 0:
+                continue
+
+            ocr_name, ocr_confidence = _ocr_champion_name(
+                name_crop,
+                ocr_reader,
+                allowed_names=buy_targets,  # Pass buy_targets for filtering
+            )
+            if ocr_name is not None and ocr_confidence > best_confidence:
+                best_name = ocr_name
+                best_confidence = ocr_confidence
+
+        results.append(best_name)
+
+    while len(results) < 5:
+        results.append(None)
+
+    return results[:5]
+
+
+def _load_shop_name_regions() -> list[tuple[int, int, int, int]] | None:
+    """Load calibrated shop-name OCR regions from known local paths."""
+    module_dir = os.path.dirname(os.path.abspath(__file__))
+    candidate_paths = [
+        os.path.join(module_dir, "name_coords.py"),
+        os.path.join(module_dir, "archives", "setup_validation", "name_coords.py"),
+        "name_coords.py",
+        os.path.join("archives", "setup_validation", "name_coords.py"),
+    ]
+
+    for candidate in candidate_paths:
+        if not os.path.exists(candidate):
+            continue
+
+        try:
+            module_name = f"_shop_name_coords_{abs(hash(candidate))}"
+            spec = importlib.util.spec_from_file_location(module_name, candidate)
+            if spec is None or spec.loader is None:
+                continue
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+
+            explicit_regions = getattr(module, "NAME_SLOT_REGIONS", None)
+            if isinstance(explicit_regions, (list, tuple)) and len(explicit_regions) >= 5:
+                parsed_regions: list[tuple[int, int, int, int]] = []
+                for entry in explicit_regions[:5]:
+                    if not isinstance(entry, (list, tuple)) or len(entry) != 4:
+                        parsed_regions = []
+                        break
+                    parsed_regions.append(
+                        (
+                            int(entry[0]),
+                            int(entry[1]),
+                            int(entry[2]),
+                            int(entry[3]),
+                        )
+                    )
+                if len(parsed_regions) == 5:
+                    return parsed_regions
+
+            start_x = int(getattr(module, "NAME_START_X"))
+            start_y = int(getattr(module, "NAME_START_Y"))
+            name_width = int(getattr(module, "NAME_WIDTH"))
+            name_height = int(getattr(module, "NAME_HEIGHT"))
+            slot_spacing = int(getattr(module, "SLOT_SPACING"))
+            return [
+                (
+                    start_x + (index * slot_spacing),
+                    start_y,
+                    name_width,
+                    name_height,
+                )
+                for index in range(5)
+            ]
+        except Exception:
+            continue
+
+    return None
+
+
+def _ocr_champion_name(
+    crop: np.ndarray,
+    reader,
+    allowed_names: set[str] | None = None,
+) -> tuple[str | None, float]:
+    """OCR a champion name crop and return (name, confidence).
+
+    Args:
+        crop: Image crop of the champion name region
+        reader: EasyOCR reader instance
+        allowed_names: Set of champion names to allow - if provided, only return matches in this set (FAST!)
+    """
+    if reader is None:
+        return None, 0.0
+
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    _threshold_otsu, binary_otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    variants = [binary_otsu]
+    if float(np.mean(binary_otsu == 255)) > 0.52:
+        variants.append(cv2.bitwise_not(binary_otsu))
+
+    best_name: str | None = None
+    best_confidence = 0.0
+
+    for variant in variants:
+        ocr_results = reader.readtext(
+            variant,
+            allowlist="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'",
+            min_size=5,
+            contrast_ths=0.2,
+            width_ths=0.5,
+        )
+        if not ocr_results:
+            continue
+
+        for _bbox, text, conf in ocr_results:
+            if conf < 0.46:
+                continue
+            normalized = _resolve_ocr_champion_name(
+                text,
+                allow_fuzzy=bool(conf >= 0.58),
+                allowed_names=allowed_names,  # Pass allowed_names for filtering
+            )
+            if normalized is None:
+                continue
+            if conf > best_confidence:
+                best_name = normalized
+                best_confidence = float(conf)
+
+    return best_name, best_confidence
+
+
+def _resolve_ocr_champion_name(
+    raw_text: str | None,
+    allow_fuzzy: bool = True,
+    allowed_names: set[str] | None = None,
+) -> str | None:
+    """Resolve OCR text to a champion name.
+
+    Args:
+        raw_text: Raw OCR text
+        allow_fuzzy: Whether to allow fuzzy matching
+        allowed_names: Set of champion names to allow - if provided, only return matches in this set (FAST!)
+    """
+    if not raw_text:
+        return None
+
+    normalized = config.normalize_champion_name(raw_text)
+    if normalized in config.CHAMPION_COSTS:
+        # If allowed_names provided, check if this is in the allowed set
+        if allowed_names is not None and normalized not in allowed_names:
+            return None  # Not a buy target, skip it
+        return normalized
+
+    compact = re.sub(r"[^A-Za-z0-9]", "", str(raw_text)).lower()
+    if len(compact) < 3:
+        return None
+
+    if not allow_fuzzy:
+        return None
+
+    # If allowed_names provided, only fuzzy match within that set (FAST!)
+    if allowed_names is not None:
+        allowed_lower = {name.lower(): name for name in allowed_names}
+        close_matches = difflib.get_close_matches(compact, list(allowed_lower.keys()), n=1, cutoff=0.86)
+        if not close_matches:
+            return None
+        return allowed_lower.get(close_matches[0])
+
+    close_matches = difflib.get_close_matches(compact, list(_champion_name_lookup_lower.keys()), n=1, cutoff=0.86)
+    if not close_matches:
+        return None
+    return _champion_name_lookup_lower.get(close_matches[0])
+
+
+def _crop_absolute_region(
+    image: np.ndarray,
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    frame_origin: tuple[int, int] = (0, 0),
+) -> np.ndarray:
+    image_h, image_w = image.shape[:2]
+    local_x, local_y = _to_local_point((x, y), frame_origin)
+    x1 = max(0, int(local_x))
+    y1 = max(0, int(local_y))
+    x2 = min(image_w, int(local_x + width))
+    y2 = min(image_h, int(local_y + height))
+    if x2 <= x1 or y2 <= y1:
+        return np.empty((0, 0, 3), dtype=np.uint8)
+    return image[y1:y2, x1:x2]
 
 
 def detect_slot_cost(
@@ -1034,16 +1334,20 @@ def detect_phase(
 ) -> tuple[GamePhase, bool]:
     """Detect the current game phase from the UI."""
     screenshot_img = _ensure_bgr(screenshot_img)
-    if detect_carousel(screenshot_img, frame_origin=frame_origin):
-        return GamePhase.CAROUSEL, True
-
-    if shop_visible is None:
-        shop_visible = _shop_visible(screenshot_img, frame_origin=frame_origin)
     if window_matches_tft is None:
         window_matches_tft = is_probable_tft_window(get_foreground_window_title())
 
     strong_signal = bool(stage) or timer >= 0 or gold >= 0 or level > 0
-    in_game = strong_signal or (shop_visible and window_matches_tft)
+    if not window_matches_tft and not strong_signal:
+        return GamePhase.IDLE, False
+
+    if shop_visible is None:
+        shop_visible = _shop_visible(screenshot_img, frame_origin=frame_origin)
+
+    if detect_carousel(screenshot_img, frame_origin=frame_origin) and window_matches_tft and strong_signal and not shop_visible:
+        return GamePhase.CAROUSEL, True
+
+    in_game = strong_signal or shop_visible
     if not in_game:
         return GamePhase.IDLE, False
 
@@ -1059,15 +1363,26 @@ def capture_core_snapshot(
     screenshot_img: np.ndarray,
     previous_snapshot: UISnapshot | None = None,
     frame_origin: tuple[int, int] = (0, 0),
+    use_cache: bool = True,  # Enable caching for faster polling
 ) -> UISnapshot:
-    """Capture the lightest possible snapshot used for phase polling."""
+    """Capture the lightest possible snapshot used for phase polling.
+
+    Args:
+        screenshot_img: Full screenshot
+        previous_snapshot: Previous snapshot for continuity and caching
+        frame_origin: (x, y) offset for resolution scaling
+        use_cache: If True, reuse previous OCR values when likely unchanged (FAST!)
+    """
     screenshot_img = _ensure_bgr(screenshot_img)
     timestamp = time.time()
-    stage = read_stage(screenshot_img, frame_origin=frame_origin)
-    timer = read_round_timer(screenshot_img, frame_origin=frame_origin)
-    gold = read_gold(screenshot_img, frame_origin=frame_origin)
-    level = read_level(screenshot_img, frame_origin=frame_origin)
-    hp = read_hp(screenshot_img, frame_origin=frame_origin)
+
+    # REMOVED ALL OCR: Gold, Level, Stage, Timer, HP - return -1 or empty
+    stage = ""
+    timer = -1
+    gold = -1
+    level = -1
+    hp = -1
+
     shop_visible = _shop_visible(screenshot_img, frame_origin=frame_origin)
     window_matches_tft = is_probable_tft_window(get_foreground_window_title())
     phase, carousel_visible = detect_phase(
@@ -1081,8 +1396,13 @@ def capture_core_snapshot(
         frame_origin=frame_origin,
     )
     round_key = _build_round_key(stage, timer, previous_snapshot, phase=phase, screen_timestamp=timestamp)
-    strong_signal = bool(stage) or timer >= 0 or gold >= 0 or level > 0
-    in_game = strong_signal or (shop_visible and window_matches_tft) or carousel_visible
+    strong_signal = shop_visible  # Only shop_visible as signal (no OCR)
+    recently_in_game = (
+        previous_snapshot is not None
+        and previous_snapshot.in_game
+        and (timestamp - previous_snapshot.screen_timestamp) <= 45.0
+    )
+    in_game = strong_signal or carousel_visible or recently_in_game
 
     return UISnapshot(
         phase=phase,
@@ -1104,19 +1424,66 @@ def capture_ui_snapshot(
     item_templates: dict[str, np.ndarray] | None = None,
     previous_snapshot: UISnapshot | None = None,
     frame_origin: tuple[int, int] = (0, 0),
+    ocr_reader=None,
+    shop_ocr_only: bool = False,
+    include_bench: bool = True,
+    include_board: bool = True,
+    buy_targets: set[str] | None = None,
 ) -> UISnapshot:
-    """Capture a full game snapshot for strategy and execution."""
+    """Capture a full game snapshot for strategy and execution.
+
+    REMOVED: include_items parameter - item bench detection disabled
+
+    Args:
+        screenshot_img: Full screenshot
+        champion_templates: Dict of champion templates
+        item_templates: Dict of item templates (optional, not used)
+        previous_snapshot: Previous snapshot for continuity
+        frame_origin: (x, y) offset for resolution scaling
+        ocr_reader: EasyOCR reader instance for OCR-based detection
+        buy_targets: Set of champion names to buy - if provided, only scan these (MAJOR SPEEDUP!)
+    """
     snapshot = capture_core_snapshot(screenshot_img, previous_snapshot=previous_snapshot, frame_origin=frame_origin)
     if not snapshot.in_game:
         return snapshot
 
     if snapshot.phase != GamePhase.CAROUSEL:
-        snapshot.shop = read_shop(screenshot_img, champion_templates, frame_origin=frame_origin)
+        shop_templates = {} if shop_ocr_only else champion_templates
+        snapshot.shop = read_shop(
+            screenshot_img,
+            shop_templates,
+            frame_origin=frame_origin,
+            ocr_reader=ocr_reader,
+            use_ocr=True,
+            buy_targets=buy_targets,  # Pass buy_targets for FAST filtering
+        )
+        if shop_ocr_only and not any(snapshot.shop) and champion_templates:
+            # Safety net: keep OCR-first behavior, but avoid hard failing the whole round
+            # when OCR cannot decode any slot text.
+            snapshot.shop = read_shop(
+                screenshot_img,
+                champion_templates,
+                frame_origin=frame_origin,
+                ocr_reader=ocr_reader,
+                use_ocr=False,
+                buy_targets=buy_targets,  # Pass buy_targets for FAST filtering
+            )
         snapshot.shop_costs = [detect_slot_cost(screenshot_img, idx, frame_origin=frame_origin) for idx in range(5)]
-        snapshot.bench = read_bench(screenshot_img, champion_templates, frame_origin=frame_origin)
-        snapshot.board_units = detect_board_state(screenshot_img, champion_templates, frame_origin=frame_origin)
-        snapshot.board_occupancy = len(snapshot.board_units)
-        snapshot.items = detect_item_bench(screenshot_img, item_templates=item_templates, frame_origin=frame_origin)
+
+        if include_bench:
+            snapshot.bench = read_bench(screenshot_img, champion_templates, frame_origin=frame_origin)
+        elif previous_snapshot is not None:
+            snapshot.bench = list(previous_snapshot.bench)
+
+        if include_board:
+            snapshot.board_units = detect_board_state(screenshot_img, champion_templates, frame_origin=frame_origin)
+            snapshot.board_occupancy = len(snapshot.board_units)
+        elif previous_snapshot is not None:
+            snapshot.board_units = list(previous_snapshot.board_units)
+            snapshot.board_occupancy = int(previous_snapshot.board_occupancy)
+
+        # REMOVED: Item bench detection not needed for core functionality
+        snapshot.items = []
 
         if snapshot.phase == GamePhase.PLANNING and any(snapshot.shop):
             snapshot.phase = GamePhase.SHOPPING

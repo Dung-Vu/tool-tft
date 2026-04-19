@@ -1,0 +1,67 @@
+{
+    "name": "Kai'Sa Fast 8",
+    "description": "Kai'Sa ADC carry với Fast 8 strategy. Top 4 ổn định.",
+    "tier": "A",
+    "champions": [
+        "KaiSa",
+        "Kindred",
+        "Jinx",
+        "Corki",
+        "MissFortune",
+        "Nunu",
+        "Ornn",
+        "Rammus"
+    ],
+    "carry": "KaiSa",
+    "board_positions": {
+        "KaiSa": [3, 3],
+        "Kindred": [4, 6],
+        "Jinx": [3, 5],
+        "Corki": [3, 2],
+        "MissFortune": [3, 4],
+        "Nunu": [5, 3],
+        "Ornn": [5, 2],
+        "Rammus": [5, 4]
+    },
+    "level_targets": {
+        "stage_2": 4,
+        "stage_3": 6,
+        "stage_4": 8,
+        "stage_5": 8
+    },
+    "reroll_at_level": 8,
+    "economy": {
+        "strategy": "fast_8",
+        "interest_floor": 50,
+        "panic_hp": 35,
+        "roll_down_to": 20
+    },
+    "opener_units": [
+        "Jinx",
+        "KaiSa",
+        "Corki"
+    ],
+    "positioning": {
+        "default_mode": "spread",
+        "anti_assassin": true,
+        "anti_shroud": true
+    },
+    "item_priority": {
+        "KaiSa": [
+            "SpearOfShojin",
+            "GuinsoosRageblade",
+            "InfinityEdge"
+        ],
+        "Jinx": [
+            "GiantSlayer",
+            "GuinsoosRageblade",
+            "SpearOfShojin"
+        ]
+    },
+    "carousel_priority": [
+        "RecurveBow",
+        "BFSword",
+        "SparringGloves"
+    ],
+    "notes": "Fast 8, roll down cho KaiSa 2*. Ưu tiên Shojin + Rageblade."
+}

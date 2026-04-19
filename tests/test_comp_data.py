@@ -35,7 +35,7 @@ class CompDataTests(unittest.TestCase):
         # Known Set 17 champions
         self.assertEqual(config.get_champion_cost("Aatrox"), 1)
         self.assertEqual(config.get_champion_cost("KaiSa"), 3)
-        self.assertEqual(config.get_champion_cost("Xerath"), 5)
+        self.assertEqual(config.get_champion_cost("Bard"), 5)  # Set 17 5-cost
         self.assertEqual(config.get_champion_cost("AurelionSol"), 4)
 
     def test_should_buy(self) -> None:

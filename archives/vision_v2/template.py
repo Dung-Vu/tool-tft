@@ -78,18 +78,24 @@ class TemplateMatcher:
         results = []
         
         for name, template in self.templates.items():
+            # Resize template to match image size if needed
+            if template.shape != gray.shape:
+                template_resized = cv2.resize(template, (gray.shape[1], gray.shape[0]))
+            else:
+                template_resized = template
+            
             # Skip if template is larger than image
-            if template.shape[0] > gray.shape[0] or template.shape[1] > gray.shape[1]:
+            if template_resized.shape[0] > gray.shape[0] or template_resized.shape[1] > gray.shape[1]:
                 continue
             
             # Template matching
-            result = cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED)
+            result = cv2.matchTemplate(gray, template_resized, cv2.TM_CCOEFF_NORMED)
             confidence = result.max()
             
             if confidence >= self.threshold:
                 # Get location of best match
                 location = np.unravel_index(result.argmax(), result.shape)
-                h, w = template.shape
+                h, w = template_resized.shape
                 
                 match = TemplateMatch(
                     name=name,

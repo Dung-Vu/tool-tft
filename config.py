@@ -12,32 +12,31 @@ import re
 from item_data import ITEM_COMPONENTS, ITEM_RECIPES, normalize_item_name
 
 # TFT Set 17 — Champion costs (Space Gods)
-# Confirmed from Blitz.gg TFT Set 17 champion data
+# Source: tftactics.gg/champions - Official Set 17 roster (patch 17.1+)
 CHAMPION_COSTS = {
-    # 1-cost (confirmed: traits show "1")
+    # 1-cost
     "Aatrox": 1, "Briar": 1, "Caitlyn": 1, "ChoGath": 1,
     "Ezreal": 1, "Leona": 1, "Lissandra": 1, "Nasus": 1,
-    "Poppy": 1, "Talon": 1, "Teemo": 1, "TwistedFate": 1,
+    "Poppy": 1, "RekSai": 1, "Talon": 1, "Teemo": 1, "TwistedFate": 1,
     "Veigar": 1,
-    # 2-cost (confirmed: traits show "2")
+    # 2-cost
     "Akali": 2, "BelVeth": 2, "Gnar": 2, "Gragas": 2,
     "Gwen": 2, "Jax": 2, "Jinx": 2, "Meepsie": 2,
     "Milio": 2, "Mordekaiser": 2, "Pantheon": 2, "Pyke": 2,
     "Zoe": 2,
-    # 3-cost (confirmed: traits show "3")
+    # 3-cost
     "Aurora": 3, "Diana": 3, "Fizz": 3, "Illaoi": 3,
     "KaiSa": 3, "Lulu": 3, "Maokai": 3, "MissFortune": 3,
     "Ornn": 3, "Rhaast": 3, "Samira": 3, "Urgot": 3,
     "Viktor": 3,
-    # 4-cost (confirmed: traits show "4")
+    # 4-cost
     "AurelionSol": 4, "Corki": 4, "Karma": 4, "Kindred": 4,
     "LeBlanc": 4, "MasterYi": 4, "Nami": 4, "Nunu": 4,
-    "Rammus": 4, "RekSai": 4, "Riven": 4, "Sett": 4,
-    "TahmKench": 4, "Galio": 4, "Xayah": 4,
-    # 5-cost (confirmed: traits show "5")
+    "Rammus": 4, "Riven": 4, "TahmKench": 4, "Xayah": 4,
+    # 5-cost
     "Bard": 5, "Blitzcrank": 5, "Fiora": 5, "Graves": 5,
     "Jhin": 5, "Morgana": 5, "Shen": 5, "Sona": 5,
-    "Vex": 5, "Xerath": 5, "Zed": 5,
+    "Vex": 5, "Zed": 5,
 }
 
 NAME_ALIASES = {
@@ -76,6 +75,8 @@ DEFAULT_POSITIONING_CONFIG = {
     "anti_assassin": True,
     "anti_shroud": True,
 }
+
+BUY_RULE_MODES = {"comp", "merge", "replace"}
 
 
 def _validate_board_positions(board_positions: dict, comp_name: str) -> list[str]:
@@ -153,6 +154,18 @@ def normalize_champion_name(name: str | None) -> str:
     if compact in _NORMALIZED_ALIAS_MAP:
         return _NORMALIZED_ALIAS_MAP[compact]
     return compact
+
+
+def _normalize_champion_list(names: list[str] | tuple[str, ...] | None) -> list[str]:
+    if not names:
+        return []
+
+    normalized: list[str] = []
+    for name in names:
+        champion_name = normalize_champion_name(name)
+        if champion_name and champion_name not in normalized:
+            normalized.append(champion_name)
+    return normalized
 
 
 def load_comp(filepath: str) -> dict:
@@ -241,6 +254,102 @@ def load_comp(filepath: str) -> dict:
     return comp
 
 
+def load_buy_rules(filepath: str) -> dict:
+    """Load and validate external buy-rules JSON."""
+    if not os.path.exists(filepath):
+        raise FileNotFoundError(f"Buy rules file not found: {filepath}")
+
+    with open(filepath, "r", encoding="utf-8") as f:
+        rules = json.load(f)
+
+    if not isinstance(rules, dict):
+        raise ValueError("Buy rules must be a JSON object")
+
+    mode = str(rules.get("mode", "comp")).lower()
+    if mode not in BUY_RULE_MODES:
+        raise ValueError(f"Invalid buy rules mode '{mode}'. Expected one of: {', '.join(sorted(BUY_RULE_MODES))}")
+
+    return {
+        "mode": mode,
+        "champions": _normalize_champion_list(rules.get("champions", [])),
+        "exclude": _normalize_champion_list(rules.get("exclude", [])),
+        "priority": _normalize_champion_list(rules.get("priority", [])),
+    }
+
+
+def resolve_buy_targets(comp: dict, buy_rules: dict | None = None) -> tuple[list[str], set[str]]:
+    """Resolve active buy priority and buy target set.
+
+    MANUAL-ONLY MODE (default):
+    - If buy_rules provided, only use champions from buy_rules (ignore comp)
+    - If no buy_rules, use comp champions as fallback
+
+    Modes:
+    - "replace": Only use buy_rules champions (MANUAL mode - recommended)
+    - "merge": Combine comp + buy_rules (for extending comp)
+    - "comp": Only use comp champions (ignore buy_rules)
+    """
+    # Default to manual mode if buy_rules exists
+    if buy_rules:
+        mode = str(buy_rules.get("mode", "replace")).lower()  # Default to "replace" for manual control
+        manual_champions = _normalize_champion_list(buy_rules.get("champions", []))
+        excluded_targets = set(_normalize_champion_list(buy_rules.get("exclude", [])))
+        priority_override = _normalize_champion_list(buy_rules.get("priority", []))
+
+        if mode == "replace":
+            # MANUAL MODE: Only use user-configured champions (ignore comp)
+            targets = set(manual_champions)
+        elif mode == "merge":
+            # Combine comp + manual (for extending comp)
+            comp_targets = set(comp.get("champions", []))
+            targets = set(comp_targets) | set(manual_champions)
+        else:
+            # "comp" mode: Only use comp champions
+            targets = set(comp.get("champions", []))
+    else:
+        # No buy_rules: fallback to comp champions
+        targets = set(comp.get("champions", []))
+        excluded_targets = set()
+        priority_override = []
+
+    targets -= excluded_targets
+
+    # Build priority list (order matters!)
+    priority: list[str] = []
+
+    # First: priority override from buy_rules (highest priority)
+    for champion_name in priority_override:
+        if champion_name in targets and champion_name not in priority:
+            priority.append(champion_name)
+
+    # Then: manual champions (in user's order) - for replace and merge modes
+    if buy_rules:
+        if mode in {"replace", "merge"}:
+            for champion_name in manual_champions:
+                if champion_name in targets and champion_name not in priority:
+                    priority.append(champion_name)
+
+        # Then: comp champions (in comp's order) - for merge and comp modes
+        if mode in {"merge", "comp"}:
+            comp_priority = get_buy_priority(comp)
+            for champion_name in comp_priority:
+                if champion_name in targets and champion_name not in priority:
+                    priority.append(champion_name)
+    else:
+        # No buy_rules: use comp priority
+        comp_priority = get_buy_priority(comp)
+        for champion_name in comp_priority:
+            if champion_name in targets and champion_name not in priority:
+                priority.append(champion_name)
+
+    # Finally: remaining targets (alphabetically)
+    for champion_name in sorted(targets):
+        if champion_name not in priority:
+            priority.append(champion_name)
+
+    return priority, targets
+
+
 def load_comp_library(folderpath: str = "comps") -> list[dict]:
     """Load every comp JSON in a folder for multi-comp selection."""
     if not os.path.isdir(folderpath):
@@ -248,17 +357,18 @@ def load_comp_library(folderpath: str = "comps") -> list[dict]:
 
     comps: list[dict] = []
     for filename in sorted(os.listdir(folderpath)):
-        if not filename.lower().endswith(".json"):
+        lower_name = filename.lower()
+        if not lower_name.endswith(".json"):
             continue
+
+        if "template" in lower_name or "buy_rules" in lower_name:
+            continue
+
         filepath = os.path.join(folderpath, filename)
         try:
             comp = load_comp(filepath)
         except (FileNotFoundError, ValueError) as exc:
             print(f"  Skipping comp {filename}: {exc}")
-            continue
-
-        if "template" in filename.lower():
-            print(f"  Skipping comp {filename}: template file is not part of the active comp library")
             continue
 
         missing_costs = [champion for champion in comp["champions"] if get_champion_cost(champion) <= 0]
@@ -322,9 +432,12 @@ __all__ = [
     "NAME_ALIASES",
     "DEFAULT_ECONOMY_CONFIG",
     "DEFAULT_POSITIONING_CONFIG",
+    "BUY_RULE_MODES",
     "normalize_champion_name",
     "load_comp",
+    "load_buy_rules",
     "load_comp_library",
+    "resolve_buy_targets",
     "get_buy_priority",
     "should_buy",
     "get_champion_cost",
