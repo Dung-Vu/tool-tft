@@ -807,6 +807,7 @@ def read_shop(
     results = [None] * 5
 
     filtered_templates = _filter_champion_templates(champion_templates, buy_targets)
+    logger.debug(f"  read_shop: {len(filtered_templates)} templates, buy_targets={buy_targets}")
 
     if use_ocr:
         try:
@@ -819,6 +820,7 @@ def read_shop(
             for i, ocr_name in enumerate(ocr_results):
                 if ocr_name:
                     results[i] = ocr_name
+                    logger.debug(f"  OCR slot {i}: {ocr_name}")
         except Exception as e:
             _log_debug(f"OCR failed: {e}, falling back to template matching")
 
@@ -828,18 +830,20 @@ def read_shop(
 
         slot_x, slot_y = brd.SHOP_SLOTS[slot_idx]
         crop = _crop_region(screenshot_img, slot_x, slot_y, half_w=70, half_h=50, frame_origin=frame_origin)
-        name, _confidence = _match_name_in_crop(
+        name, confidence = _match_name_in_crop(
             crop,
             filtered_templates,
             scales=scales,
             threshold=threshold,
         )
         results[slot_idx] = name
+        if name:
+            logger.debug(f"  Template slot {slot_idx}: {name} ({confidence:.3f})")
 
     elapsed_ms = (time.perf_counter() - started_at) * 1000.0
-    if elapsed_ms >= 90.0:
-        detected_count = sum(1 for champion_name in results if champion_name)
-        target_count = len(buy_targets or ())
+    detected_count = sum(1 for champion_name in results if champion_name)
+    target_count = len(buy_targets or ())
+    if elapsed_ms >= 90.0 or detected_count > 0:
         logger.info(
             "[PERF] read_shop %.1fms detected=%s targets=%s ocr=%s",
             elapsed_ms,
@@ -1001,6 +1005,7 @@ def _ocr_champion_name(
 
     best_name: str | None = None
     best_confidence = 0.0
+    raw_ocr_texts: list[str] = []
 
     for variant in variants:
         ocr_results = reader.readtext(
@@ -1014,6 +1019,7 @@ def _ocr_champion_name(
             continue
 
         for _bbox, text, conf in ocr_results:
+            raw_ocr_texts.append(f"{text}({conf:.2f})")
             if conf < 0.46:
                 continue
             normalized = _resolve_ocr_champion_name(
@@ -1022,11 +1028,15 @@ def _ocr_champion_name(
                 allowed_names=allowed_names,  # Pass allowed_names for filtering
             )
             if normalized is None:
+                logger.debug(f"    OCR raw='{text}' ({conf:.2f}) -> normalized=None (allowed={allowed_names})")
                 continue
             if conf > best_confidence:
                 best_name = normalized
                 best_confidence = float(conf)
+                logger.debug(f"    OCR raw='{text}' ({conf:.2f}) -> {normalized}")
 
+    if not raw_ocr_texts:
+        logger.debug(f"    OCR: no text found in crop")
     return best_name, best_confidence
 
 
@@ -1417,6 +1427,9 @@ def capture_shop_snapshot(
     snapshot = capture_core_snapshot(screenshot_img, previous_snapshot=previous_snapshot, frame_origin=frame_origin)
     if not snapshot.in_game or snapshot.phase == GamePhase.CAROUSEL:
         return snapshot
+
+    # OCR gold for buy decisions
+    snapshot.gold = read_gold(screenshot_img, frame_origin=frame_origin)
 
     _populate_shop_fields(
         snapshot,

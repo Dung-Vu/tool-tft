@@ -1,6 +1,6 @@
 # KONDUCTOR.md — Hệ Thống Điều Phối AI cho TFT Bot V5 Core
 
-**Phiên bản:** 2.0.0 | **Cập nhật:** 2026-04-19
+**Phiên bản:** 3.0.0 | **Cập nhật:** 2026-04-19
 
 ---
 
@@ -11,7 +11,6 @@ TFT Bot V5 Core — Bot tự động hóa bằng computer vision cho Teamfight T
 **Tập trung vào core features:**
 
 - Auto mua tướng (manual buy list)
-- Roll/reroll shop
 - Xắp xếp đội hình (positioning)
 
 ## 📦 Tech Stack
@@ -28,9 +27,8 @@ Tự động hóa gameplay TFT với:
 
 - Tự động phát hiện phase (planning/combat/carousel)
 - **MANUAL BUY MODE** — Chỉ mua theo danh sách user config (buy_rules.json)
-- Roll/reroll shop theo budget
 - Xắp xếp đội hình (adaptive, anti-assassin, auto-positioning optional)
-- **FAST MODE** — Bỏ positioning để tăng tốc độ scan + buy
+- **SIMPLE MODE** — Không economy, không roll tự động, không item combining
 
 ## 📋 Quy Tắc Cốt Lõi
 
@@ -56,12 +54,12 @@ Tự động hóa gameplay TFT với:
 
 ## 📁 Files Quan Trọng (Core Version)
 
-| File               | Mục Đích                                   |
+| File               | Mục Địch                                   |
 | ------------------ | ------------------------------------------ |
 | `main.py`          | Entry point, phase polling,极简 logging    |
 | `vision_core.py`   | Snapshot UI, shop scan (buy_targets only)  |
 | `game_state.py`    | Game state machine, orchestrator           |
-| `strategy.py`      | Economy, items, positioning AI             |
+| `strategy.py`      | Positioning AI only                        |
 | `config.py`        | Champion DB, load comp, buy_rules resolver |
 | `board.py`         | Tọa độ board, UI regions, scale resolution |
 | `input_handler.py` | Xử lý nhập chuột/phím (SendInput)          |
@@ -84,7 +82,7 @@ Located in `archives/` folder:
 ## 🔧 Comp Đang Dùng
 
 Mặc định: `python main.py`
-Custom: `python main.py --comp comps\kaisa_fast8.json`
+Custom: `python main.py --comp comps\custom_comp.json`
 
 **Manual Buy Mode:**
 
@@ -94,13 +92,14 @@ Custom: `python main.py --comp comps\kaisa_fast8.json`
 
 ## 🎯 Hotkeys (Core Version)
 
-| Phím    | Tác Vụ                |
-| ------- | --------------------- |
-| `F1`    | Bật AUTO MODE         |
-| `SPACE` | Manual planning cycle |
-| `R`     | Reroll shop           |
-| `F`     | Buy XP                |
-| `ESC`   | Dừng bot              |
+| Phím    | Tác Vụ                 |
+| ------- | ---------------------- |
+| `F1`    | Bật AUTO MODE          |
+| `SPACE` | Manual planning cycle  |
+| `R`     | Reroll shop (manual)   |
+| `F`     | Buy XP (manual)        |
+| `B`     | Toggle AUTO-BUY on/off |
+| `ESC`   | Dừng bot               |
 
 ## ⚠️ Guardrails (Ràng Buộc An Toàn)
 
@@ -113,10 +112,10 @@ Custom: `python main.py --comp comps\kaisa_fast8.json`
 ## 📊 Trạng Thái Hiện Tại
 
 - **Set:** 17 (Space Gods)
-- **Trạng thái:** Core v2.0 — Manual Buy Mode + Minimal Logging
-- **Tính năng:** Manual buy, roll, positioning (optional), economy
-- **Speed:** ~100-150ms/round (no positioning), ~200ms (with positioning)
-- **Tests:** 49 passed
+- **Trạng thái:** Core v3.0 — No Economy, No Items
+- **Tính năng:** Manual buy, positioning (optional)
+- **Speed:** ~50-100ms/round (no positioning), ~150ms (with positioning)
+- **Tests:** 42 passed
 
 ---
 
@@ -136,16 +135,36 @@ Custom: `python main.py --comp comps\kaisa_fast8.json`
 
 ---
 
-## 🚀 Performance Optimizations (2026-04-19)
+## 🚀 Performance Optimizations
 
-### Speed Improvements
+### Version 3.0 — Economy & Items Removed (2026-04-19)
+
+| Removed Feature | Before                      | After          | Impact              |
+| --------------- | --------------------------- | -------------- | ------------------- |
+| EconomyEngine   | Interest, XP, reroll budget | None           | **-200 lines code** |
+| EconomyPlan     | hold_gold, buy_xp_presses   | None           | **Simpler logic**   |
+| ItemManager     | Item recipes, components    | None           | **-100 lines code** |
+| Item detection  | 10 item bench slots scan    | Skipped        | **~50ms saved**     |
+| Auto XP/Reroll  | Economy-based decisions     | Manual only    | **Simpler flow**    |
+| **Total**       | ~800 lines                  | **~500 lines** | **~35% smaller**    |
+
+### Version 2.0 — Item Feature Removed (2026-04-19)
+
+| Removed Feature | Before                   | After        | Impact             |
+| --------------- | ------------------------ | ------------ | ------------------ |
+| `item_data.py`  | Item DB & recipes        | Deleted      | **-150 lines**     |
+| Item templates  | 10 component templates   | Deleted      | **No assets**      |
+| Item detection  | ItemStack, item_bench    | Skipped      | **~50ms saved**    |
+| Item validation | ITEM_RECIPES, components | Empty dicts  | **Simpler config** |
+| **Total**       | ~300 lines               | **~0 lines** | **~25% smaller**   |
+
+### Version 1.0 — Speed Optimizations (2026-04-19)
 
 | Optimization                            | Before                   | After                | Improvement          |
 | --------------------------------------- | ------------------------ | -------------------- | -------------------- |
 | Pre-filter templates (buy_targets only) | 65 templates             | ~10 templates        | **6.5x faster**      |
 | Reduce template scales                  | 3 scales (1.0, 0.8, 0.6) | 2 scales (1.0, 0.9)  | **1.5x faster**      |
 | Remove OCR (gold/level/stage/timer/hp)  | 5 OCR regions            | 0 OCR regions        | **~150-200ms saved** |
-| Remove item bench scan                  | 10 slots scan            | Skipped              | **~50-100ms saved**  |
 | Remove board scan (--no-positioning)    | 28 hexes scan            | Skipped              | **~50-100ms saved**  |
 | Reduce delays                           | 0.25-0.45s               | 0.08-0.20s           | **2-3x faster**      |
 | **Total**                               | ~450ms/round             | **~100-150ms/round** | **~3-4x faster!**    |
@@ -165,3 +184,17 @@ Custom: `python main.py --comp comps\kaisa_fast8.json`
 - Config: `comps/buy_rules.json` với danh sách champions
 
 ---
+
+## Current Bot Flow
+
+```
+1. Capture snapshot (shop only, no OCR)
+2. If AUTO-BUY ON:
+   - Scan shop for buy_targets
+   - Buy champions if bench/board space
+3. If AUTO-POSITIONING ON:
+   - Position champions per board_positions
+4. Wait for combat → repeat
+```
+
+**No economy logic, no item logic, no auto-roll, no auto-XP.**

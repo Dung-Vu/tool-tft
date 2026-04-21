@@ -86,7 +86,6 @@ def main():
     buy_rules_mtime: float | None = None
 
     champion_templates = vision.load_champion_templates("assets/champions")
-    item_templates = vision.load_item_templates("assets/items/components")
     ocr_reader = None
     try:
         import easyocr
@@ -175,7 +174,6 @@ def main():
                 snapshot = vision.capture_ui_snapshot(
                     screenshot,
                     champion_templates,
-                    item_templates=item_templates,
                     previous_snapshot=last_snapshot,
                     frame_origin=frame_origin,
                     ocr_reader=ocr_reader,

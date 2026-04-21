@@ -56,17 +56,6 @@ _NORMALIZED_ALIAS_MAP = {
     for key, value in NAME_ALIASES.items()
 }
 
-DEFAULT_ECONOMY_CONFIG = {
-    "strategy": "fast_8",
-    "interest_floor": 50,
-    "panic_hp": 35,
-    "panic_hold_gold": 10,
-    "panic_roll_gold": 16,
-    "panic_roll_floor": 10,
-    "roll_down_to": 50,
-    "slow_roll_level": 7,
-}
-
 DEFAULT_POSITIONING_CONFIG = {
     "default_mode": "adaptive",
     "anti_assassin": True,
@@ -214,11 +203,7 @@ def load_comp(filepath: str) -> dict:
     comp["max_pivot_stage"] = str(comp.get("max_pivot_stage", ""))
     comp["tier"] = str(comp.get("tier", "B")).upper()
 
-    # Restore economy and positioning config
-    economy_config = dict(DEFAULT_ECONOMY_CONFIG)
-    economy_config.update(comp.get("economy", {}))
-    comp["economy"] = economy_config
-
+    # Restore positioning config
     positioning_config = dict(DEFAULT_POSITIONING_CONFIG)
     positioning_config.update(comp.get("positioning", {}))
     comp["positioning"] = positioning_config
@@ -391,7 +376,6 @@ def get_target_level(comp: dict, stage: str) -> int:
 __all__ = [
     "CHAMPION_COSTS",
     "NAME_ALIASES",
-    "DEFAULT_ECONOMY_CONFIG",
     "DEFAULT_POSITIONING_CONFIG",
     "BUY_RULE_MODES",
     "normalize_champion_name",

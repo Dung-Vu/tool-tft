@@ -1,11 +1,11 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from bot_types import BoardUnitVision, EconomyPlan, GamePhase, PositioningPlan, UISnapshot
+from bot_types import BoardUnitVision, GamePhase, PositioningPlan, UISnapshot
 from game_state import GameStateMachine
 
 
-def _build_comp(carry: str = "KaiSa", strategy: str = "fast_8") -> dict:
+def _build_comp(carry: str = "KaiSa") -> dict:
     return {
         "name": "Test Comp",
         "champions": ["KaiSa", "Jax", "Leona"],
@@ -14,11 +14,6 @@ def _build_comp(carry: str = "KaiSa", strategy: str = "fast_8") -> dict:
             "KaiSa": (3, 3),
             "Jax": (3, 5),
             "Leona": (1, 3),
-        },
-        "economy": {
-            "strategy": strategy,
-            "interest_floor": 0,
-            "roll_down_to": 20,
         },
         "positioning": {
             "default_mode": "default",
@@ -67,23 +62,25 @@ class GameStateMachineTests(unittest.TestCase):
         mock_click.assert_called_once()
 
     @patch("game_state.inp.click")
-    def test_buy_from_shop_skips_when_gold_is_insufficient(self, mock_click) -> None:
+    def test_buy_from_shop_buys_without_gold_check(self, mock_click) -> None:
+        """Bot buys from shop without checking gold (aggressive buy mode)."""
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
             in_game=True,
-            gold=2,
+            gold=0,
             level=5,
             board_occupancy=4,
             shop=["KaiSa", None, None, None, None],
-            shop_costs=[3, 0, 0, 0, 0],
+            shop_costs=[1, 0, 0, 0, 0],
             bench=[None] * 9,
         )
 
-        bought_units, remaining_gold = self.game._buy_from_shop(snapshot, current_gold=2)
+        bought_units, remaining_gold = self.game._buy_from_shop(snapshot, current_gold=0)
 
-        self.assertEqual(bought_units, [])
-        self.assertEqual(remaining_gold, 2)
-        mock_click.assert_not_called()
+        # Bot buys regardless of gold
+        self.assertEqual(bought_units, ["KaiSa"])
+        self.assertEqual(remaining_gold, 0)
+        mock_click.assert_called_once()
 
     @patch("game_state.inp.click")
     def test_buy_from_shop_buys_even_when_detected_cost_mismatches_config(self, mock_click) -> None:
@@ -122,13 +119,6 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(bought_units, ["KaiSa"])
         self.assertEqual(remaining_gold, 7)
         mock_click.assert_called_once()
-
-    def test_carry_completion_target_defaults_to_two_star_for_fast8(self) -> None:
-        self.game.copies_owned["KaiSa"] = 2
-        self.assertFalse(self.game._carry_completed())
-
-        self.game.copies_owned["KaiSa"] = 3
-        self.assertTrue(self.game._carry_completed())
 
     def test_find_bench_index_uses_slot_state_not_compact_list(self) -> None:
         self.game.bench_slots = [None, None, "Leona", None, "KaiSa", None, None, None, None]
@@ -236,7 +226,6 @@ class GameStateMachineTests(unittest.TestCase):
                 snapshot,
                 shop_capture,
                 full_capture,
-                EconomyPlan(),
             )
 
         full_capture.assert_called_once()
@@ -270,7 +259,6 @@ class GameStateMachineTests(unittest.TestCase):
                 snapshot,
                 shop_capture,
                 None,
-                EconomyPlan(),
             )
 
         full_capture.assert_not_called()

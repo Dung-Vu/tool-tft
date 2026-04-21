@@ -51,20 +51,6 @@ class UISnapshot:
 
 
 @dataclass(slots=True)
-class EconomyPlan:
-    strategy: str = "fast_8"
-    hold_gold: int = 0
-    next_interest_threshold: int = 0
-    target_level: int = -1
-    buy_xp_presses: int = 0
-    reroll_budget: int = 0
-    panic_mode: bool = False
-    win_streak: int = 0
-    loss_streak: int = 0
-    notes: str = ""
-
-
-@dataclass(slots=True)
 class PositioningPlan:
     mode: str = "default"
     positions: dict[str, tuple[int, int]] = field(default_factory=dict)
@@ -75,6 +61,5 @@ __all__ = [
     "GamePhase",
     "BoardUnitVision",
     "UISnapshot",
-    "EconomyPlan",
     "PositioningPlan",
 ]

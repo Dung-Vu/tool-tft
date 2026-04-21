@@ -3,17 +3,7 @@
 from __future__ import annotations
 
 import config
-from bot_types import EconomyPlan, PositioningPlan, UISnapshot
-
-
-INTEREST_THRESHOLDS = (10, 20, 30, 40, 50)
-
-
-def _next_interest_threshold(gold: int) -> int:
-    for threshold in INTEREST_THRESHOLDS:
-        if gold <= threshold:
-            return threshold
-    return 50
+from bot_types import PositioningPlan, UISnapshot
 
 
 def _stage_sort_key(stage: str) -> int:
@@ -23,99 +13,6 @@ def _stage_sort_key(stage: str) -> int:
     if not major.isdigit() or not minor.isdigit():
         return -1
     return int(major) * 10 + int(minor)
-
-
-class EconomyEngine:
-    def __init__(self, comp: dict):
-        self.comp = comp
-        self.win_streak = 0
-        self.loss_streak = 0
-        self.last_hp = -1
-        self.last_round_key = ""
-
-    def sync_comp(self, comp: dict) -> None:
-        self.comp = comp
-
-    def observe_round(self, snapshot: UISnapshot) -> None:
-        if not snapshot.round_key or snapshot.round_key == self.last_round_key:
-            return
-
-        if self.last_hp >= 0 and snapshot.hp >= 0:
-            if snapshot.hp < self.last_hp:
-                self.loss_streak += 1
-                self.win_streak = 0
-            elif self.last_round_key:
-                self.win_streak += 1
-                self.loss_streak = 0
-
-        if snapshot.hp >= 0:
-            self.last_hp = snapshot.hp
-
-        self.last_round_key = snapshot.round_key
-
-    def build_plan(self, snapshot: UISnapshot) -> EconomyPlan:
-        economy_cfg = self.comp.get("economy", {})
-        strategy_name = str(economy_cfg.get("strategy", "fast_8"))
-        gold = max(0, snapshot.gold)
-        next_interest = _next_interest_threshold(gold)
-
-        default_floor = 50 if "slow_roll" in strategy_name or "fast" in strategy_name else 30
-        hold_gold = int(economy_cfg.get("interest_floor", default_floor))
-        hold_gold = min(50, max(0, hold_gold))
-
-        panic_threshold = int(economy_cfg.get("panic_hp", 35))
-        panic_mode = snapshot.hp >= 0 and snapshot.hp <= panic_threshold
-        if panic_mode:
-            hold_gold = min(hold_gold, int(economy_cfg.get("panic_hold_gold", 10)))
-
-        target_level = config.get_target_level(self.comp, snapshot.stage)
-
-        buy_xp_presses = 0
-        if snapshot.level > 0 and target_level > snapshot.level:
-            if "fast" in strategy_name and gold >= hold_gold + 4:
-                buy_xp_presses = 1
-            elif panic_mode and gold >= 4:
-                buy_xp_presses = 1
-
-        reroll_floor = int(economy_cfg.get("roll_down_to", hold_gold))
-        reroll_budget = 0
-        slow_roll_level = int(economy_cfg.get("slow_roll_level", self.comp.get("reroll_at_level", 7) or 7))
-        reroll_target_level = int(self.comp.get("reroll_at_level", 0) or 0)
-
-        if "slow_roll" in strategy_name and snapshot.level == slow_roll_level and gold > reroll_floor:
-            reroll_budget = gold - reroll_floor
-        elif reroll_target_level > 0 and snapshot.level == reroll_target_level and gold > reroll_floor:
-            reroll_budget = gold - reroll_floor
-        elif reroll_target_level == 0 and slow_roll_level > 0 and snapshot.level == slow_roll_level and gold > reroll_floor:
-            # Fallback: if reroll_at_level is 0 (not set) but slow_roll_level is set, use slow_roll_level
-            reroll_budget = gold - reroll_floor
-        elif panic_mode and gold > int(economy_cfg.get("panic_roll_gold", 16)):
-            reroll_budget = gold - int(economy_cfg.get("panic_roll_floor", 10))
-
-        notes = []
-        if target_level > 0:
-            notes.append(f"target level {target_level}")
-        if buy_xp_presses:
-            notes.append("buy XP")
-        if reroll_budget >= 2:
-            notes.append(f"reroll budget {reroll_budget}g")
-        if self.win_streak >= 2:
-            notes.append(f"win streak {self.win_streak}")
-        if self.loss_streak >= 2:
-            notes.append(f"loss streak {self.loss_streak}")
-
-        return EconomyPlan(
-            strategy=strategy_name,
-            hold_gold=hold_gold,
-            next_interest_threshold=next_interest,
-            target_level=target_level,
-            buy_xp_presses=buy_xp_presses,
-            reroll_budget=max(0, reroll_budget),
-            panic_mode=panic_mode,
-            win_streak=self.win_streak,
-            loss_streak=self.loss_streak,
-            notes=", ".join(notes),
-        )
 
 
 class PositioningAI:
@@ -207,6 +104,5 @@ class PositioningAI:
 
 
 __all__ = [
-    "EconomyEngine",
     "PositioningAI",
 ]

@@ -1,7 +1,7 @@
 """
 TFT Bot — Game State Machine (Core Version)
 
-Drives automatic planning-round execution: economy, shopping, positioning.
+Drives automatic planning-round execution: shopping, positioning.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import board as brd
 import config
 import input_handler as inp
 from bot_types import GamePhase, PositioningPlan, UISnapshot
-from strategy import EconomyEngine, PositioningAI
+from strategy import PositioningAI
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,6 @@ class GameStateMachine:
         self.last_round_key = ""
         self.last_round_started_at = 0.0
 
-        self.economy = EconomyEngine(comp)
         self.positioning_ai = PositioningAI(comp)
         self.last_positioning_plan = PositioningPlan()
         self.configure_buy_rules(None)
@@ -54,7 +53,6 @@ class GameStateMachine:
         """Update subsystems when the active comp changes."""
         self.comp = comp
         self.position_priority = config.get_buy_priority(comp)
-        self.economy.sync_comp(comp)
         self.positioning_ai.sync_comp(comp)
         self.configure_buy_rules(self.buy_rules)
 
@@ -78,6 +76,7 @@ class GameStateMachine:
         self.last_snapshot = snapshot
         self.phase = snapshot.phase
 
+        # Track gold for buy decisions
         if snapshot.gold >= 0:
             self.gold = snapshot.gold
 
@@ -90,14 +89,13 @@ class GameStateMachine:
 
         new_round = False
         has_round_signal = bool(snapshot.stage) or snapshot.timer >= 0
-        has_economy_signal = snapshot.gold >= 0 and snapshot.level > 0
         has_shop_signal = any(snapshot.shop)
         planning_transition = snapshot.is_planning() and previous_phase not in {
             GamePhase.PLANNING,
             GamePhase.SHOPPING,
             GamePhase.POSITIONING,
         }
-        signal_ok = has_round_signal or has_economy_signal or has_shop_signal or planning_transition
+        signal_ok = has_round_signal or has_shop_signal or planning_transition
         round_identity = snapshot.round_key
         if not round_identity and planning_transition:
             round_identity = f"planning_transition:{int(time.time())}"
@@ -113,7 +111,6 @@ class GameStateMachine:
             self.round_count += 1
             self.last_round_key = round_identity
             self.last_round_started_at = time.time()
-            self.economy.observe_round(snapshot)
             new_round = True
 
         return new_round
@@ -125,18 +122,16 @@ class GameStateMachine:
         full_capture_callback,
         auto_positioning: bool = True,
     ) -> list[str | None]:
-        """Execute one full planning phase: economy, shopping, and optional positioning."""
+        """Execute one full planning phase: shopping and optional positioning."""
         if not snapshot.in_game:
             return [None] * 5
 
-        economy_plan = self.economy.build_plan(snapshot)
-
+        logger.info(f"  play_round: auto_buy={self.auto_buy_enabled} positioning={auto_positioning}")
         if self.auto_buy_enabled:
             latest_snapshot, latest_shop = self._execute_shop_cycle(
                 snapshot,
                 shop_capture_callback,
                 full_capture_callback if auto_positioning else None,
-                economy_plan,
             )
         else:
             capture_callback = full_capture_callback if auto_positioning else shop_capture_callback
@@ -160,11 +155,12 @@ class GameStateMachine:
         if not any(snapshot.shop):
             return
 
+        logger.info(f"  realtime_tick: auto_buy={self.auto_buy_enabled} gold={snapshot.gold}")
         self.observe(snapshot)
         current_gold = snapshot.gold if snapshot.gold >= 0 else self.gold
         self._buy_from_shop(snapshot, current_gold)
 
-    def _execute_shop_cycle(self, snapshot: UISnapshot, shop_capture_callback, final_capture_callback, economy_plan):
+    def _execute_shop_cycle(self, snapshot: UISnapshot, shop_capture_callback, final_capture_callback):
         current_gold = snapshot.gold if snapshot.gold >= 0 else self.gold
         latest_shop = snapshot.shop
         working_snapshot = snapshot
@@ -175,33 +171,6 @@ class GameStateMachine:
         latest_shop = fresh_snapshot.shop
 
         _initial_buys, current_gold = self._buy_from_shop(working_snapshot, current_gold)
-        for _ in range(economy_plan.buy_xp_presses):
-            if current_gold < 4:
-                break
-            inp.buy_xp()
-            current_gold -= 4
-            time.sleep(0.10)
-        reroll_budget = min(economy_plan.reroll_budget, current_gold)
-        max_rerolls = min(8, reroll_budget // 2)
-        for _ in range(max_rerolls):
-            if current_gold < 2 or reroll_budget < 2:
-                break
-
-            inp.refresh_shop()
-            current_gold -= 2
-            reroll_budget -= 2
-            time.sleep(0.20)
-
-            _reroll_screen, reroll_snapshot = shop_capture_callback()
-            self.observe(reroll_snapshot)
-            working_snapshot = reroll_snapshot
-            latest_shop = reroll_snapshot.shop
-
-            _reroll_buys, current_gold = self._buy_from_shop(reroll_snapshot, current_gold)
-
-            if self._carry_completed():
-                logger.info("    Carry completed, stopping rerolls")
-                break
 
         capture_callback = final_capture_callback or shop_capture_callback
         _final_screen, final_snapshot = capture_callback()
@@ -211,45 +180,50 @@ class GameStateMachine:
         return final_snapshot, latest_shop
 
     def _buy_from_shop(self, snapshot: UISnapshot, current_gold: int) -> tuple[list[str], int]:
-        """Buy champions from shop based on buy_targets."""
+        """Buy champions from shop based on buy_targets (no gold check)."""
         started_at = time.perf_counter()
         bought_units: list[str] = []
 
         if not any(snapshot.shop):
+            logger.info("  Buy skipped: shop empty")
             return bought_units, current_gold
+
+        detected_champions = [name for name in snapshot.shop if name]
+        logger.info(f"  Buy check: shop={detected_champions} | targets={list(self.buy_targets)[:5]}")
 
         for slot_idx, champ_name in enumerate(snapshot.shop):
             if not champ_name:
                 continue
             champion_name = self._normalize_name(champ_name)
             if not champion_name:
+                logger.info(f"  Skip slot {slot_idx}: normalize failed for '{champ_name}'")
                 continue
             if champion_name not in self.buy_targets:
+                logger.info(f"  Skip slot {slot_idx}: {champion_name} not in buy_targets")
                 continue
 
             current_copies = self.copies_owned.get(champion_name, 0)
             buy_cap = self._carry_target_copies() if champion_name == self.comp.get("carry") else 9
             if current_copies >= buy_cap:
+                logger.info(f"  Skip slot {slot_idx}: {champion_name} at cap ({current_copies}/{buy_cap})")
                 continue
 
+            # No gold check - buy regardless of gold
             slot_cost = snapshot.shop_costs[slot_idx] if slot_idx < len(snapshot.shop_costs) else 0
             config_cost = config.get_champion_cost(champion_name)
             champ_cost = slot_cost if slot_cost > 0 else config_cost
-            if champ_cost <= 0:
-                logger.warning(f"    Skipping {champion_name}: unknown cost")
-                continue
-            if current_gold < champ_cost:
-                continue
-
+            
             bench_idx = self._find_empty_bench_slot(snapshot)
 
             slot_coords = brd.get_shop_slot_center(slot_idx)
             inp.click(slot_coords[0], slot_coords[1])
             time.sleep(0.08)
 
-            current_gold -= champ_cost
+            # Track gold even if we don't check it
+            current_gold -= champ_cost if current_gold >= champ_cost else 0
             self.copies_owned[champion_name] = current_copies + 1
             bought_units.append(champion_name)
+            logger.info(f"  BOUGHT {champion_name} for {champ_cost}g (bench={bench_idx})")
             if bench_idx is not None:
                 if bench_idx < len(snapshot.bench):
                     snapshot.bench[bench_idx] = champion_name
@@ -258,8 +232,7 @@ class GameStateMachine:
                 self.bench_champions = [champion for champion in self.bench_slots if champion]
 
         elapsed_ms = (time.perf_counter() - started_at) * 1000.0
-        if elapsed_ms >= 40.0:
-            logger.info("    [PERF] buy_from_shop %.1fms bought=%s", elapsed_ms, len(bought_units))
+        logger.info("    [PERF] buy_from_shop %.1fms bought=%s", elapsed_ms, len(bought_units))
         return bought_units, current_gold
 
     def _handle_positioning(self, snapshot: UISnapshot) -> None:
@@ -407,12 +380,6 @@ class GameStateMachine:
         for champ_name, count in observed_counts.items():
             self.copies_owned[champ_name] = max(self.copies_owned.get(champ_name, 0), count)
 
-    def _carry_completed(self) -> bool:
-        carry = self.comp.get("carry", "")
-        if not carry:
-            return False
-        return self.copies_owned.get(carry, 0) >= self._carry_target_copies()
-
     @staticmethod
     def _normalize_name(name: str | None) -> str:
         return config.normalize_champion_name(name)
@@ -434,19 +401,11 @@ class GameStateMachine:
         return None
 
     def _carry_target_copies(self) -> int:
-        comp_target = int(self.comp.get("carry_target_copies", 0) or 0)
-        economy_target = int(self.comp.get("economy", {}).get("carry_target_copies", 0) or 0)
-        explicit_target = max(comp_target, economy_target)
-        if explicit_target > 0:
-            return explicit_target
-
+        """Get target copies for carry (default 3 for 2-star)."""
         carry = self.comp.get("carry", "")
         carry_cost = config.get_champion_cost(carry)
-        strategy_name = str(self.comp.get("economy", {}).get("strategy", ""))
-        reroll_level = int(self.comp.get("reroll_at_level", 0) or 0)
-        if "slow_roll" in strategy_name or (reroll_level > 0 and reroll_level <= 6) or carry_cost <= 2:
-            return 9
-        return 3
+        # 1-2 cost = 3 copies (2-star), 3+ cost = 3 copies (2-star)
+        return 3 if carry_cost >= 3 else 3
 
 
 __all__ = ["GameStateMachine"]
