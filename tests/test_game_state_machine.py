@@ -40,7 +40,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(self.game.buy_targets, {"BelVeth"})
         self.assertEqual(self.game.buy_priority, ["BelVeth"])
 
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_buy_from_shop_tracks_actual_bench_slot(self, mock_click) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -61,7 +61,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(self.game.bench_slots[0], "KaiSa")
         mock_click.assert_called_once()
 
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_buy_from_shop_buys_without_gold_check(self, mock_click) -> None:
         """Bot buys from shop without checking gold (aggressive buy mode)."""
         snapshot = UISnapshot(
@@ -82,7 +82,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(remaining_gold, 0)
         mock_click.assert_called_once()
 
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_buy_from_shop_uses_config_cost_when_detected_cost_mismatches_config(self, mock_click) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -101,7 +101,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(remaining_gold, 7)
         mock_click.assert_called_once()
 
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_buy_from_shop_skips_when_shop_slot_cost_not_detected(self, mock_click) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -120,7 +120,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(remaining_gold, 10)
         mock_click.assert_not_called()
 
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_buy_from_shop_skips_low_confidence_metadata(self, mock_click) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -146,7 +146,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(remaining_gold, 10)
         mock_click.assert_not_called()
 
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_buy_from_shop_uses_expected_cost_for_high_confidence_ocr_target(self, mock_click) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -180,7 +180,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(remaining_gold, 9)
         mock_click.assert_called_once()
 
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_buy_from_shop_uses_expected_cost_for_target_template_without_cost(self, mock_click) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -212,7 +212,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(remaining_gold, 9)
         mock_click.assert_called_once()
 
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_buy_from_shop_uses_expected_cost_for_name_template_without_cost(self, mock_click) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -244,7 +244,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(remaining_gold, 9)
         mock_click.assert_called_once()
 
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_buy_from_shop_uses_expected_cost_when_high_confidence_ocr_cost_mismatches(self, mock_click) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -278,7 +278,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(remaining_gold, 9)
         mock_click.assert_called_once()
 
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_buy_from_shop_buys_duplicate_target_slots_in_same_snapshot(self, mock_click) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -310,7 +310,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(remaining_gold, 8)
         self.assertEqual(mock_click.call_count, 2)
 
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_buy_from_shop_does_not_infer_cost_for_low_confidence_ocr_target(self, mock_click) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -342,7 +342,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(remaining_gold, 10)
         mock_click.assert_not_called()
 
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_buy_from_shop_skips_outside_planning_phases(self, mock_click) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.COMBAT,
@@ -360,7 +360,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(remaining_gold, 10)
         mock_click.assert_not_called()
 
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_buy_from_shop_buys_when_bench_and_board_full_if_target_matches(self, mock_click) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -379,7 +379,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(remaining_gold, 7)
         mock_click.assert_called_once()
 
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_buy_from_shop_does_not_stop_on_stale_copy_counter(self, mock_click) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -399,7 +399,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(remaining_gold, 7)
         mock_click.assert_called_once()
 
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_realtime_shop_tick_respects_auto_buy_toggle(self, mock_click) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -418,7 +418,7 @@ class GameStateMachineTests(unittest.TestCase):
         mock_click.assert_not_called()
 
     @patch("game_state.logger.info")
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_realtime_shop_tick_logs_no_target_detected_for_empty_target_scan(self, mock_click, mock_info) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -439,7 +439,7 @@ class GameStateMachineTests(unittest.TestCase):
         )
 
     @patch("game_state.time.monotonic", side_effect=[10.0, 10.0, 10.4, 10.4])
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_realtime_shop_tick_debounces_repeated_same_shop_buy(self, mock_click, _mock_monotonic) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -466,7 +466,7 @@ class GameStateMachineTests(unittest.TestCase):
         mock_click.assert_called_once()
 
     @patch("game_state.time.monotonic", side_effect=[10.0, 11.2])
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_realtime_shop_tick_allows_retry_after_buy_cooldown(self, mock_click, _mock_monotonic) -> None:
         snapshot = UISnapshot(
             phase=GamePhase.PLANNING,
@@ -493,7 +493,7 @@ class GameStateMachineTests(unittest.TestCase):
         self.assertEqual(mock_click.call_count, 2)
 
     @patch("game_state.time.monotonic", side_effect=[10.0, 10.1])
-    @patch("game_state.inp.click")
+    @patch("game_state.inp.fast_click")
     def test_realtime_shop_tick_clears_debounce_when_shop_signature_changes(self, mock_click, _mock_monotonic) -> None:
         first_snapshot = UISnapshot(
             phase=GamePhase.PLANNING,

@@ -133,7 +133,12 @@ def move_to(x: int, y: int) -> None:
     _send_input(inp)
 
 
-def _do_click(clicks: int = 1, interval: float = 0.2, post_delay: float = 0.03) -> None:
+def _do_click(
+    clicks: int = 1,
+    interval: float = 0.2,
+    post_delay: float = 0.03,
+    hold_delay: float = 0.012,
+) -> None:
     for index in range(clicks):
         inp = Input()
         inp.type = INPUT_MOUSE
@@ -141,7 +146,8 @@ def _do_click(clicks: int = 1, interval: float = 0.2, post_delay: float = 0.03) 
         inp.union.mi.dwFlags = MOUSEEVENTF_LEFTDOWN
         _send_input(inp)
 
-        time.sleep(0.012)
+        if hold_delay > 0:
+            time.sleep(hold_delay)
 
         inp = Input()
         inp.type = INPUT_MOUSE
@@ -149,7 +155,7 @@ def _do_click(clicks: int = 1, interval: float = 0.2, post_delay: float = 0.03) 
         inp.union.mi.dwFlags = MOUSEEVENTF_LEFTUP
         _send_input(inp)
 
-        if index < clicks - 1:
+        if index < clicks - 1 and interval > 0:
             time.sleep(interval)
 
     if post_delay > 0:
@@ -163,6 +169,7 @@ def click(
     interval: float = 0.2,
     move_delay: float = 0.05,
     post_delay: float = 0.03,
+    hold_delay: float = 0.012,
 ) -> None:
     _check_killswitch()
     if _should_skip_input(f"click ({x}, {y})"):
@@ -171,7 +178,12 @@ def click(
     move_to(x, y)
     if move_delay > 0:
         time.sleep(move_delay)
-    _do_click(clicks=clicks, interval=interval, post_delay=post_delay)
+    _do_click(clicks=clicks, interval=interval, post_delay=post_delay, hold_delay=hold_delay)
+
+
+def fast_click(x: int, y: int) -> None:
+    """Lowest-latency click path for confirmed shop buys."""
+    click(x, y, move_delay=0.0, post_delay=0.0, hold_delay=0.004, interval=0.0)
 
 
 def drag(from_x: int, from_y: int, to_x: int, to_y: int, duration: float = 0.3) -> None:
@@ -272,6 +284,7 @@ __all__ = [
     "clear_action_log",
     "move_to",
     "click",
+    "fast_click",
     "drag",
     "press_key",
     "buy_xp",

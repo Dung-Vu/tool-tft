@@ -266,13 +266,21 @@ class GameStateMachine:
             bench_idx = self._find_empty_bench_slot(snapshot)
 
             slot_coords = brd.get_shop_slot_center(slot_idx)
-            inp.click(slot_coords[0], slot_coords[1], move_delay=0.015, post_delay=0.015)
+            click_started_at = time.perf_counter()
+            inp.fast_click(slot_coords[0], slot_coords[1])
+            click_elapsed_ms = (time.perf_counter() - click_started_at) * 1000.0
             self.recent_shop_buys[recent_buy_key] = current_time
 
             # Track gold even if we don't check it
             current_gold -= champ_cost if current_gold >= champ_cost else 0
             bought_units.append(champion_name)
-            logger.info(f"  BOUGHT {champion_name} for {champ_cost}g (bench={bench_idx})")
+            logger.info(
+                "  BOUGHT %s for %sg (bench=%s click=%.1fms)",
+                champion_name,
+                champ_cost,
+                bench_idx,
+                click_elapsed_ms,
+            )
             if bench_idx is not None:
                 if bench_idx < len(snapshot.bench):
                     snapshot.bench[bench_idx] = champion_name

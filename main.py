@@ -468,10 +468,14 @@ def main():
 
             current_time = time.time()
             if auto_mode and should_run_realtime_shop_tick(current_time, last_realtime_shop_tick, last_snapshot):
+                realtime_started_at = time.perf_counter()
                 maybe_reload_buy_rules()
                 _realtime_screen, realtime_snapshot, _realtime_origin = capture_snapshot(mode="shop")
                 game.run_realtime_shop_tick(realtime_snapshot)
                 last_realtime_shop_tick = current_time
+                realtime_elapsed_ms = (time.perf_counter() - realtime_started_at) * 1000.0
+                if any(realtime_snapshot.shop) or realtime_elapsed_ms >= 250.0:
+                    logger.info("  [PERF] realtime_shop_tick %.1fms", realtime_elapsed_ms)
 
             time.sleep(0.02)  # was 0.05 — tighter loop for faster hotkey response
 
