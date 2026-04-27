@@ -107,6 +107,8 @@ class BotLauncherUI(_TkBase):
         self.dry_run_var = tk.BooleanVar(value=False)
         self.mode_var = tk.StringVar(value="replace")
         self.auto_positioning_var = tk.BooleanVar(value=True)
+        self.shop_ocr_only_var = tk.BooleanVar(value=False)
+        self.full_monitor_capture_var = tk.BooleanVar(value=True)
         self.search_var = tk.StringVar()
         self.quick_targets_var = tk.StringVar()
 
@@ -137,6 +139,16 @@ class BotLauncherUI(_TkBase):
             text="Auto Positioning (bot se tu xep doi hinh)",
             variable=self.auto_positioning_var,
         ).grid(row=1, column=0, sticky="w", pady=(2, 0))
+        ttk.Checkbutton(
+            control,
+            text="OCR-only shop (dung khi template bi sai)",
+            variable=self.shop_ocr_only_var,
+        ).grid(row=0, column=1, sticky="w", padx=(12, 0))
+        ttk.Checkbutton(
+            control,
+            text="Full monitor capture (khuyen nghi)",
+            variable=self.full_monitor_capture_var,
+        ).grid(row=1, column=1, sticky="w", padx=(12, 0), pady=(2, 0))
 
         button_bar = ttk.Frame(control)
         button_bar.grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))
@@ -214,6 +226,9 @@ class BotLauncherUI(_TkBase):
         quick_entry.bind("<Return>", lambda _event: self.apply_quick_targets(replace=True))
         ttk.Button(quick_frame, text="Ap dung", command=lambda: self.apply_quick_targets(replace=True)).grid(row=0, column=2, padx=(0, 2))
         ttk.Button(quick_frame, text="Them", command=lambda: self.apply_quick_targets(replace=False)).grid(row=0, column=3)
+        ttk.Button(quick_frame, text="1-2 cost", command=lambda: self.apply_cost_preset((1, 2))).grid(row=0, column=4, padx=(8, 2))
+        ttk.Button(quick_frame, text="3-4 cost", command=lambda: self.apply_cost_preset((3, 4))).grid(row=0, column=5, padx=2)
+        ttk.Button(quick_frame, text="5 cost", command=lambda: self.apply_cost_preset((5,))).grid(row=0, column=6, padx=2)
 
         self.refresh_available_list()
 
@@ -336,6 +351,18 @@ class BotLauncherUI(_TkBase):
         self.append_log(f"[ui] {action}: {', '.join(champions)}")
         self._autosave_buy_rules_file()
 
+    def apply_cost_preset(self, costs: tuple[int, ...]) -> None:
+        champions = [
+            champion_name
+            for champion_name in self.all_champions
+            if config.CHAMPION_COSTS.get(champion_name) in costs
+        ]
+        self.mode_var.set("replace")
+        self._set_listbox_items(self.auto_buy_listbox, champions)
+        cost_label = ",".join(str(cost) for cost in costs)
+        self.append_log(f"[ui] Doi danh sach theo cost {cost_label}: {len(champions)} tuong")
+        self._autosave_buy_rules_file()
+
     def save_buy_rules_file(self) -> bool:
         return self._write_buy_rules_file(allow_empty_prompt=True)
 
@@ -403,6 +430,8 @@ class BotLauncherUI(_TkBase):
         command = [sys.executable, BOT_SCRIPT, "--comp", "comps/custom_comp.json", "--auto-start"]
         if self.dry_run_var.get():
             command.append("--dry-run")
+        command.append("--shop-ocr-only" if self.shop_ocr_only_var.get() else "--no-shop-ocr-only")
+        command.append("--full-monitor-capture" if self.full_monitor_capture_var.get() else "--no-full-monitor-capture")
         if not self.auto_positioning_var.get():
             command.append("--no-positioning")
 

@@ -86,6 +86,7 @@ DEBUG_DIR = "debug_frames"
 _digit_template_cache: dict[str, dict[int, np.ndarray]] = {}
 _scaled_template_cache: dict[tuple[int, float], np.ndarray] = {}
 _filtered_template_cache: dict[tuple[int, tuple[str, ...]], dict[str, np.ndarray]] = {}
+_fast_target_template_cache: dict[tuple[int, tuple[str, ...]], dict[str, np.ndarray]] = {}
 _rendered_name_template_cache: dict[str, list[np.ndarray]] = {}
 _allowed_name_lookup_cache: dict[tuple[str, ...], dict[str, str]] = {}
 _shop_name_regions_cache: tuple[int, list[tuple[int, int, int, int]] | None] | None = None
@@ -309,15 +310,22 @@ def _select_fast_target_templates(
     buy_targets: set[str] | None,
     buy_priority: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, np.ndarray]:
-    ordered_targets = _ordered_buy_targets(buy_targets, buy_priority)
+    ordered_targets = _ordered_buy_targets(buy_targets, buy_priority)[:FAST_TARGET_TEMPLATE_MAX_COUNT]
     if not ordered_targets:
         return {}
 
+    cache_key = (id(champion_templates), tuple(ordered_targets))
+    cached = _fast_target_template_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     selected: dict[str, np.ndarray] = {}
-    for champion_name in ordered_targets[:FAST_TARGET_TEMPLATE_MAX_COUNT]:
+    for champion_name in ordered_targets:
         template = champion_templates.get(champion_name)
         if template is not None:
             selected[champion_name] = template
+
+    _fast_target_template_cache[cache_key] = selected
     return selected
 
 
