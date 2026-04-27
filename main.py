@@ -7,7 +7,14 @@ import ctypes
 import json
 import logging
 import os
+import sys
+import threading
 import time
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -44,19 +51,19 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_COMP = "comps/custom_comp.json"
 DEFAULT_BUY_RULES = "comps/buy_rules.json"
-AUTO_PHASE_POLL_INTERVAL = 0.35
-REALTIME_SHOP_TICK_INTERVAL = 0.6
+AUTO_PHASE_POLL_INTERVAL = 0.15    # was 0.35 — faster phase detection
+REALTIME_SHOP_TICK_INTERVAL = 0.10  # was 0.60 — scan shop 6x more often
+PLANNING_SNAPSHOT_MAX_AGE_SECONDS = 0.75
+SHOP_REDRAW_MAX_WAIT = 0.12
+SHOP_REDRAW_POLL_INTERVAL = 0.008
+SHOP_REDRAW_MEAN_DIFF_THRESHOLD = 4.0
+SHOP_REDRAW_CHANGED_RATIO_THRESHOLD = 0.025
 DEFAULT_AUTO_START = True
-DEFAULT_SHOP_OCR_ONLY = True
+DEFAULT_SHOP_OCR_ONLY = False
 DEFAULT_FULL_MONITOR_CAPTURE = True
 
 
-def _wait_for_hotkey_release(key_name: str) -> None:
-    while keyboard.is_pressed(key_name):
-        time.sleep(0.01)
-
-
-def main():
+def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="TFT Bot V5 - Core Version")
     parser.add_argument("--comp", default=DEFAULT_COMP, help="Path to comp JSON config")
     parser.add_argument(
@@ -72,7 +79,123 @@ def main():
     parser.add_argument("--no-full-monitor-capture", dest="full_monitor_capture", action="store_false", help="Capture only foreground TFT window region")
     parser.add_argument("--dry-run", action="store_true", help="Run logic without sending input")
     parser.add_argument("--no-positioning", action="store_true", help="Disable auto-positioning (skip board scan for faster buy)")
+    return parser
+
+
+def apply_runtime_options(args: argparse.Namespace) -> None:
+    inp.set_dry_run(bool(args.dry_run))
+
+
+def should_poll_phase(current_time: float, last_phase_poll: float) -> bool:
+    return (current_time - last_phase_poll) >= AUTO_PHASE_POLL_INTERVAL
+
+
+def should_run_realtime_shop_tick(
+    current_time: float,
+    last_realtime_shop_tick: float,
+    latest_snapshot: UISnapshot,
+    max_snapshot_age: float = PLANNING_SNAPSHOT_MAX_AGE_SECONDS,
+) -> bool:
+    if (current_time - last_realtime_shop_tick) < REALTIME_SHOP_TICK_INTERVAL:
+        return False
+    if not latest_snapshot.in_game or not latest_snapshot.is_planning():
+        return False
+    if latest_snapshot.screen_timestamp <= 0:
+        return False
+    snapshot_age = max(0.0, current_time - latest_snapshot.screen_timestamp)
+    return snapshot_age <= max_snapshot_age
+
+
+def compute_shop_capture_region(active_region: dict[str, int]) -> tuple[dict[str, int], tuple[int, int]]:
+    first_slot = brd.SHOP_SLOTS[0]
+    last_slot = brd.SHOP_SLOTS[4]
+    shop_left = int(first_slot[0] - 90)
+    shop_top = int(first_slot[1] - 80)
+    shop_width = int((last_slot[0] - first_slot[0]) + 180)
+    shop_height = 160
+    absolute_left = int(active_region["left"] + shop_left)
+    absolute_top = int(active_region["top"] + shop_top)
+    return (
+        {
+            "left": absolute_left,
+            "top": absolute_top,
+            "width": shop_width,
+            "height": shop_height,
+        },
+        (absolute_left, absolute_top),
+    )
+
+
+def create_ocr_reader():
+    try:
+        import easyocr
+
+        return easyocr.Reader(["en"], gpu=False, verbose=False)
+    except Exception as exc:
+        logger.warning("  EasyOCR disabled: %s", exc)
+        return None
+
+
+class OCRReaderProvider:
+    def __init__(self, enabled: bool = True, autostart: bool = True, loader=create_ocr_reader) -> None:
+        self.enabled = bool(enabled)
+        self._loader = loader
+        self._reader = None
+        self._loading = False
+        self._failed = False
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        if self.enabled and autostart:
+            self.start()
+
+    def start(self) -> None:
+        with self._lock:
+            if not self.enabled or self._reader is not None or self._loading or self._failed:
+                return
+            self._loading = True
+            self._thread = threading.Thread(target=self._load_reader, daemon=True, name="easyocr-loader")
+            self._thread.start()
+        logger.info("  EasyOCR loading in background")
+
+    def _load_reader(self) -> None:
+        reader = self._loader()
+        with self._lock:
+            self._reader = reader
+            self._loading = False
+            self._failed = reader is None
+        if reader is not None:
+            logger.info("  EasyOCR ready")
+
+    def get(self):
+        if not self.enabled:
+            return None
+        with self._lock:
+            reader = self._reader
+            should_start = reader is None and not self._loading and not self._failed
+        if should_start:
+            self.start()
+        return reader
+
+    def is_ready(self) -> bool:
+        with self._lock:
+            return self._reader is not None
+
+    def wait(self, timeout: float | None = None):
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=timeout)
+        return self.get()
+
+
+def _wait_for_hotkey_release(key_name: str) -> None:
+    while keyboard.is_pressed(key_name):
+        time.sleep(0.01)
+
+
+def main():
+    parser = build_arg_parser()
     args = parser.parse_args()
+    apply_runtime_options(args)
 
     logger.info("=" * 60)
     logger.info("  TFT Bot V5 - Manual Buy Mode")
@@ -80,41 +203,45 @@ def main():
     logger.info(f"  Input: {'DRY-RUN' if inp.is_dry_run() else 'LIVE'} | Calibration: {'ACTIVE' if brd.has_calibration() else 'default'}")
     logger.info(f"  Shop: {'OCR-only' if args.shop_ocr_only else 'OCR+Template'} | Capture: {'FULL MONITOR' if args.full_monitor_capture else 'WINDOW'}")
     logger.info(f"  Positioning: {not args.no_positioning} | Speed: {'FAST' if args.no_positioning else 'normal'}")
+    resolution_warning = brd.get_uncalibrated_resolution_warning()
+    if resolution_warning:
+        logger.warning("  %s", resolution_warning)
 
     buy_rules_path = args.buy_rules.strip()
     buy_rules_disabled = buy_rules_path.lower() in {"none", "off", "disable"}
-    buy_rules_mtime: float | None = None
+    buy_rules_signature: tuple[int, int] | None = None
 
     champion_templates = vision.load_champion_templates("assets/champions")
-    ocr_reader = None
-    try:
-        import easyocr
-        ocr_reader = easyocr.Reader(['en'], gpu=False, verbose=False)
-    except ImportError:
-        pass
+    ocr_reader_provider = OCRReaderProvider(enabled=True, autostart=True)
 
     auto_positioning = not args.no_positioning
 
     comp = config.load_comp(args.comp)
     game = GameStateMachine(comp)
 
+    def log_active_buy_targets(prefix: str = "Buy targets") -> None:
+        targets = ", ".join(game.buy_priority[:12]) if game.buy_priority else "none"
+        logger.info(f"  {prefix}: {targets}")
+
     def maybe_reload_buy_rules(force: bool = False) -> None:
-        nonlocal buy_rules_mtime
+        nonlocal buy_rules_signature
         if not buy_rules_path or buy_rules_disabled:
             return
 
         if not os.path.exists(buy_rules_path):
-            if buy_rules_mtime is not None:
+            if buy_rules_signature is not None:
                 game.configure_buy_rules(None)
-                buy_rules_mtime = None
+                buy_rules_signature = None
+                log_active_buy_targets("Buy rules missing, fallback targets")
             return
 
         try:
-            current_mtime = os.path.getmtime(buy_rules_path)
+            file_stat = os.stat(buy_rules_path)
+            current_signature = (file_stat.st_mtime_ns, file_stat.st_size)
         except OSError:
             return
 
-        if not force and buy_rules_mtime is not None and current_mtime <= buy_rules_mtime:
+        if not force and buy_rules_signature == current_signature:
             return
 
         try:
@@ -123,9 +250,8 @@ def main():
             return
 
         game.configure_buy_rules(buy_rules)
-        buy_rules_mtime = current_mtime
-        if force:
-            logger.info(f"  Buy targets: {', '.join(game.buy_priority[:8])}")
+        buy_rules_signature = current_signature
+        log_active_buy_targets("Buy targets reloaded" if not force else "Buy targets")
 
     maybe_reload_buy_rules(force=True)
 
@@ -151,7 +277,26 @@ def main():
                 return {"left": left, "top": top, "width": width, "height": height}
             return None
 
-        def capture_snapshot(mode: str) -> tuple[np.ndarray, UISnapshot, tuple[int, int]]:
+        def resolve_shop_capture_region(active_region: dict[str, int]) -> tuple[dict[str, int], tuple[int, int]]:
+            return compute_shop_capture_region(active_region)
+
+        def shop_frame_changed(previous_frame: np.ndarray, current_frame: np.ndarray) -> bool:
+            if previous_frame.size == 0 or current_frame.size == 0:
+                return True
+            if previous_frame.shape[:2] != current_frame.shape[:2]:
+                return True
+
+            previous_view = previous_frame[::2, ::2, :3].astype(np.int16)
+            current_view = current_frame[::2, ::2, :3].astype(np.int16)
+            per_pixel_diff = np.max(np.abs(current_view - previous_view), axis=2)
+            mean_diff = float(np.mean(per_pixel_diff))
+            changed_ratio = float(np.count_nonzero(per_pixel_diff >= 18)) / float(per_pixel_diff.size)
+            return (
+                mean_diff >= SHOP_REDRAW_MEAN_DIFF_THRESHOLD
+                or changed_ratio >= SHOP_REDRAW_CHANGED_RATIO_THRESHOLD
+            )
+
+        def capture_snapshot(mode: str, *, async_shop_ocr: bool = True) -> tuple[np.ndarray, UISnapshot, tuple[int, int]]:
             nonlocal last_snapshot
             started_at = time.perf_counter()
             active_region = resolve_capture_region()
@@ -159,18 +304,24 @@ def main():
                 idle_snapshot = UISnapshot(phase=GamePhase.IDLE, in_game=False, screen_timestamp=time.time())
                 last_snapshot = idle_snapshot
                 return np.zeros((10, 10, 3), dtype=np.uint8), idle_snapshot, (0, 0)
+
+            capture_region = dict(active_region)
+            if mode == "shop":
+                capture_region, frame_origin = resolve_shop_capture_region(active_region)
+            elif args.full_monitor_capture:
+                frame_origin = (0, 0)
+            else:
+                frame_origin = (int(active_region["left"]), int(active_region["top"]))
+
             try:
-                screenshot = np.array(sct.grab(active_region))
+                screenshot = np.array(sct.grab(capture_region))
             except Exception as e:
                 logger.error(f"  Screenshot capture failed: {e}")
                 idle_snapshot = UISnapshot(phase=GamePhase.IDLE, in_game=False, screen_timestamp=time.time())
                 last_snapshot = idle_snapshot
                 return np.zeros((10, 10, 3), dtype=np.uint8), idle_snapshot, (0, 0)
-            if args.full_monitor_capture:
-                frame_origin = (0, 0)
-            else:
-                frame_origin = (int(active_region["left"]), int(active_region["top"]))
             if mode == "full":
+                ocr_reader = ocr_reader_provider.get()
                 snapshot = vision.capture_ui_snapshot(
                     screenshot,
                     champion_templates,
@@ -181,8 +332,10 @@ def main():
                     include_bench=True,
                     include_board=auto_positioning,
                     buy_targets=game.buy_targets,
+                    buy_priority=game.buy_priority,
                 )
             elif mode == "shop":
+                ocr_reader = ocr_reader_provider.get()
                 snapshot = vision.capture_shop_snapshot(
                     screenshot,
                     champion_templates,
@@ -191,6 +344,9 @@ def main():
                     ocr_reader=ocr_reader,
                     shop_ocr_only=args.shop_ocr_only,
                     buy_targets=game.buy_targets,
+                    buy_priority=game.buy_priority,
+                    include_gold=False,
+                    async_ocr=async_shop_ocr,
                 )
             else:
                 snapshot = vision.capture_core_snapshot(
@@ -226,6 +382,34 @@ def main():
                     logger.info(f"    - {action}")
             winsound.Beep(800, 150)
 
+        def run_manual_refresh_tick() -> None:
+            nonlocal last_game_active, last_phase_poll, last_realtime_shop_tick
+            started_at = time.perf_counter()
+            maybe_reload_buy_rules()
+
+            pre_refresh_screen, _pre_refresh_snapshot, _pre_refresh_origin = capture_snapshot(mode="shop")
+            inp.refresh_shop()
+            redraw_started_at = time.perf_counter()
+
+            shop_snapshot = last_snapshot
+            while True:
+                _shop_screen, shop_snapshot, _shop_origin = capture_snapshot(mode="shop")
+                if shop_frame_changed(pre_refresh_screen, _shop_screen):
+                    break
+                if (time.perf_counter() - redraw_started_at) >= SHOP_REDRAW_MAX_WAIT:
+                    break
+                time.sleep(SHOP_REDRAW_POLL_INTERVAL)
+
+            if shop_snapshot.in_game and shop_snapshot.is_planning():
+                last_game_active = True
+                game.run_realtime_shop_tick(shop_snapshot)
+
+            now = time.time()
+            last_phase_poll = now
+            last_realtime_shop_tick = now
+            elapsed_ms = (time.perf_counter() - started_at) * 1000.0
+            logger.info("  [PERF] manual_refresh_tick %.1fms", elapsed_ms)
+
         while True:
             current_time = time.time()
 
@@ -242,12 +426,12 @@ def main():
 
             if keyboard.is_pressed("space"):
                 _wait_for_hotkey_release("space")
-                _full_screen, snapshot, _frame_origin = capture_snapshot(mode="full")
+                _core_screen, snapshot, _frame_origin = capture_snapshot(mode="core")
                 run_round(snapshot)
 
-            if keyboard.is_pressed("r"):
-                _wait_for_hotkey_release("r")
-                inp.refresh_shop()
+            if keyboard.is_pressed("d"):
+                _wait_for_hotkey_release("d")
+                run_manual_refresh_tick()
 
             if keyboard.is_pressed("f"):
                 _wait_for_hotkey_release("f")
@@ -258,7 +442,7 @@ def main():
                 game.toggle_auto_buy()
                 winsound.Beep(700, 150)
 
-            if auto_mode and current_time - last_phase_poll >= AUTO_PHASE_POLL_INTERVAL:
+            if auto_mode and should_poll_phase(current_time, last_phase_poll):
                 _core_screen, core_snapshot, _core_origin = capture_snapshot(mode="core")
                 last_phase_poll = current_time
 
@@ -279,22 +463,18 @@ def main():
 
                 new_round = game.observe(core_snapshot)
                 if new_round and core_snapshot.phase != GamePhase.CAROUSEL:
-                    _full_screen, full_snapshot, _full_origin = capture_snapshot(mode="full")
-                    run_round(full_snapshot)
-                elif (
-                    core_snapshot.in_game
-                    and core_snapshot.is_planning()
-                    and core_snapshot.phase != GamePhase.CAROUSEL
-                    and (current_time - last_realtime_shop_tick) >= REALTIME_SHOP_TICK_INTERVAL
-                ):
-                    maybe_reload_buy_rules()
-                    _realtime_screen, realtime_snapshot, _realtime_origin = capture_snapshot(mode="shop")
-                    game.run_realtime_shop_tick(realtime_snapshot)
-                    last_realtime_shop_tick = current_time
+                    run_round(core_snapshot)
+                    last_realtime_shop_tick = time.time()
 
-            time.sleep(0.05)
+            current_time = time.time()
+            if auto_mode and should_run_realtime_shop_tick(current_time, last_realtime_shop_tick, last_snapshot):
+                maybe_reload_buy_rules()
+                _realtime_screen, realtime_snapshot, _realtime_origin = capture_snapshot(mode="shop")
+                game.run_realtime_shop_tick(realtime_snapshot)
+                last_realtime_shop_tick = current_time
+
+            time.sleep(0.02)  # was 0.05 — tighter loop for faster hotkey response
 
 
 if __name__ == "__main__":
     main()
-

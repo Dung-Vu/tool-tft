@@ -1,5 +1,7 @@
 __pycache__/
 *.pyc
+.codex_pytest_cache/
+.pytest_cache/
 debug_frames/
 logs/
 *.egg-info/

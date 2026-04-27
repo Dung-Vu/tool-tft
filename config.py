@@ -55,6 +55,14 @@ _NORMALIZED_ALIAS_MAP = {
     re.sub(r"[^A-Za-z0-9]", "", key): value
     for key, value in NAME_ALIASES.items()
 }
+_NORMALIZED_ALIAS_LOOKUP = {
+    key.lower(): value
+    for key, value in _NORMALIZED_ALIAS_MAP.items()
+}
+_NORMALIZED_CHAMPION_LOOKUP = {
+    re.sub(r"[^A-Za-z0-9]", "", key).lower(): key
+    for key in CHAMPION_COSTS
+}
 
 DEFAULT_POSITIONING_CONFIG = {
     "default_mode": "adaptive",
@@ -124,12 +132,20 @@ def normalize_champion_name(name: str | None) -> str:
     compact = re.sub(r"[^A-Za-z0-9]", "", raw_name)
     if compact in _NORMALIZED_ALIAS_MAP:
         return _NORMALIZED_ALIAS_MAP[compact]
+    compact_lower = compact.lower()
+    if compact_lower in _NORMALIZED_ALIAS_LOOKUP:
+        return _NORMALIZED_ALIAS_LOOKUP[compact_lower]
+    if compact_lower in _NORMALIZED_CHAMPION_LOOKUP:
+        return _NORMALIZED_CHAMPION_LOOKUP[compact_lower]
     return compact
 
 
-def _normalize_champion_list(names: list[str] | tuple[str, ...] | None) -> list[str]:
+def _normalize_champion_list(names: list[str] | tuple[str, ...] | str | None) -> list[str]:
     if not names:
         return []
+
+    if isinstance(names, str):
+        names = [entry.strip() for entry in re.split(r"[,;\n|]+", names) if entry.strip()]
 
     normalized: list[str] = []
     for name in names:
@@ -222,7 +238,7 @@ def load_buy_rules(filepath: str) -> dict:
     if not isinstance(rules, dict):
         raise ValueError("Buy rules must be a JSON object")
 
-    mode = str(rules.get("mode", "comp")).lower()
+    mode = str(rules.get("mode", "replace")).lower()
     if mode not in BUY_RULE_MODES:
         raise ValueError(f"Invalid buy rules mode '{mode}'. Expected one of: {', '.join(sorted(BUY_RULE_MODES))}")
 

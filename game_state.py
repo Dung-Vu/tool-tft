@@ -12,10 +12,20 @@ import time
 import board as brd
 import config
 import input_handler as inp
-from bot_types import GamePhase, PositioningPlan, UISnapshot
+from bot_types import GamePhase, PositioningPlan, ShopSlotVision, UISnapshot
 from strategy import PositioningAI
 
 logger = logging.getLogger(__name__)
+
+RECENT_SHOP_BUY_COOLDOWN_SECONDS = 1.0
+BUY_SOURCE_MIN_CONFIDENCE = {
+    "name_template": 0.62,
+    "target_template": 0.28,
+    "template": 0.60,
+    "ocr": 0.58,
+    "legacy": 1.0,
+}
+OCR_EXPECTED_COST_FALLBACK_CONFIDENCE = 0.90
 
 
 class GameStateMachine:
@@ -43,6 +53,10 @@ class GameStateMachine:
         self.last_snapshot = UISnapshot()
         self.last_round_key = ""
         self.last_round_started_at = 0.0
+        self.recent_shop_buys: dict[tuple[str, int, str, int], float] = {}
+        self.last_buy_shop_signature = ""
+        self.last_shop_log_signature: tuple[tuple[str, int], ...] | None = None
+        self.last_shop_log_at = 0.0
 
         self.positioning_ai = PositioningAI(comp)
         self.last_positioning_plan = PositioningPlan()
@@ -152,10 +166,12 @@ class GameStateMachine:
         """Run a lightweight buy tick during planning for more responsive shopping."""
         if not snapshot.in_game or not snapshot.is_planning():
             return
+        if not self.auto_buy_enabled:
+            return
         if not any(snapshot.shop):
+            self._log_no_target_detected(snapshot)
             return
 
-        logger.info(f"  realtime_tick: auto_buy={self.auto_buy_enabled} gold={snapshot.gold}")
         self.observe(snapshot)
         current_gold = snapshot.gold if snapshot.gold >= 0 else self.gold
         self._buy_from_shop(snapshot, current_gold)
@@ -180,48 +196,81 @@ class GameStateMachine:
         return final_snapshot, latest_shop
 
     def _buy_from_shop(self, snapshot: UISnapshot, current_gold: int) -> tuple[list[str], int]:
-        """Buy champions from shop based on buy_targets (no gold check)."""
+        """Buy champions from shop based on validated buy-target detections."""
         started_at = time.perf_counter()
         bought_units: list[str] = []
+        current_time = time.monotonic()
 
-        if not any(snapshot.shop):
-            logger.info("  Buy skipped: shop empty")
+        if not snapshot.in_game or not snapshot.is_planning():
             return bought_units, current_gold
 
+        if not any(snapshot.shop):
+            if self.buy_targets:
+                logger.info("  Buy skipped: no buy target detected in shop (targets=%s)", self.buy_priority[:5])
+            else:
+                logger.info("  Buy skipped: shop empty")
+            return bought_units, current_gold
+
+        if not self._has_confirmed_or_inferred_shop_cost(snapshot):
+            logger.info("  Buy skipped: shop not confirmed (no confident target details)")
+            return bought_units, current_gold
+
+        self._prune_recent_shop_buys(current_time)
+        shop_signature = self._snapshot_shop_signature(snapshot)
+        self._sync_recent_shop_signature(shop_signature)
+
+        verbose_shop_log = self._should_log_shop_scan(snapshot, current_time)
         detected_champions = [name for name in snapshot.shop if name]
-        logger.info(f"  Buy check: shop={detected_champions} | targets={list(self.buy_targets)[:5]}")
+        if verbose_shop_log:
+            logger.info(f"  Buy check: shop={detected_champions} | targets={self.buy_priority[:5]}")
 
         for slot_idx, champ_name in enumerate(snapshot.shop):
             if not champ_name:
                 continue
             champion_name = self._normalize_name(champ_name)
             if not champion_name:
-                logger.info(f"  Skip slot {slot_idx}: normalize failed for '{champ_name}'")
+                if verbose_shop_log:
+                    logger.info(f"  Skip slot {slot_idx}: normalize failed for '{champ_name}'")
                 continue
             if champion_name not in self.buy_targets:
-                logger.info(f"  Skip slot {slot_idx}: {champion_name} not in buy_targets")
+                if verbose_shop_log:
+                    logger.info(f"  Skip slot {slot_idx}: {champion_name} not in buy_targets")
                 continue
 
-            current_copies = self.copies_owned.get(champion_name, 0)
-            buy_cap = self._carry_target_copies() if champion_name == self.comp.get("carry") else 9
-            if current_copies >= buy_cap:
-                logger.info(f"  Skip slot {slot_idx}: {champion_name} at cap ({current_copies}/{buy_cap})")
+            detail = self._get_shop_detail_for_slot(snapshot, slot_idx, champion_name)
+            if not self._shop_detail_is_confident(detail):
+                if verbose_shop_log:
+                    logger.info(
+                        "  Skip slot %s: %s low-confidence source=%s conf=%.2f",
+                        slot_idx,
+                        champion_name,
+                        detail.source or "?",
+                        detail.confidence,
+                    )
                 continue
 
-            # No gold check - buy regardless of gold
-            slot_cost = snapshot.shop_costs[slot_idx] if slot_idx < len(snapshot.shop_costs) else 0
             config_cost = config.get_champion_cost(champion_name)
-            champ_cost = slot_cost if slot_cost > 0 else config_cost
+            slot_cost = self._resolve_shop_detail_cost(detail, config_cost)
+            if slot_cost <= 0:
+                if verbose_shop_log:
+                    logger.info(f"  Skip slot {slot_idx}: {champion_name} cost not confirmed")
+                continue
+
+            champ_cost = slot_cost
+            recent_buy_key = (shop_signature, slot_idx, champion_name, champ_cost)
+            if recent_buy_key in self.recent_shop_buys:
+                if verbose_shop_log:
+                    logger.info(f"  Skip slot {slot_idx}: {champion_name} recently bought")
+                continue
             
             bench_idx = self._find_empty_bench_slot(snapshot)
 
             slot_coords = brd.get_shop_slot_center(slot_idx)
-            inp.click(slot_coords[0], slot_coords[1])
-            time.sleep(0.08)
+            inp.click(slot_coords[0], slot_coords[1], move_delay=0.015, post_delay=0.015)
+            self.recent_shop_buys[recent_buy_key] = current_time
 
             # Track gold even if we don't check it
             current_gold -= champ_cost if current_gold >= champ_cost else 0
-            self.copies_owned[champion_name] = current_copies + 1
             bought_units.append(champion_name)
             logger.info(f"  BOUGHT {champion_name} for {champ_cost}g (bench={bench_idx})")
             if bench_idx is not None:
@@ -232,8 +281,122 @@ class GameStateMachine:
                 self.bench_champions = [champion for champion in self.bench_slots if champion]
 
         elapsed_ms = (time.perf_counter() - started_at) * 1000.0
-        logger.info("    [PERF] buy_from_shop %.1fms bought=%s", elapsed_ms, len(bought_units))
+        if bought_units or elapsed_ms >= 80.0:
+            logger.info("    [PERF] buy_from_shop %.1fms bought=%s", elapsed_ms, len(bought_units))
         return bought_units, current_gold
+
+    def _snapshot_shop_signature(self, snapshot: UISnapshot) -> str:
+        if snapshot.shop_signature:
+            return snapshot.shop_signature
+        return repr(
+            tuple(
+                (
+                    self._normalize_name(snapshot.shop[idx]) if idx < len(snapshot.shop) else "",
+                    int(snapshot.shop_costs[idx]) if idx < len(snapshot.shop_costs) else 0,
+                )
+                for idx in range(5)
+            )
+        )
+
+    def _sync_recent_shop_signature(self, shop_signature: str) -> None:
+        if shop_signature == self.last_buy_shop_signature:
+            return
+        self.last_buy_shop_signature = shop_signature
+        self.recent_shop_buys.clear()
+
+    def _get_shop_detail_for_slot(
+        self,
+        snapshot: UISnapshot,
+        slot_idx: int,
+        champion_name: str,
+    ) -> ShopSlotVision:
+        if 0 <= slot_idx < len(snapshot.shop_details):
+            detail = snapshot.shop_details[slot_idx]
+            if self._normalize_name(detail.name) == champion_name:
+                return detail
+
+        slot_cost = snapshot.shop_costs[slot_idx] if slot_idx < len(snapshot.shop_costs) else 0
+        return ShopSlotVision(
+            slot=slot_idx,
+            name=champion_name,
+            cost=slot_cost,
+            source="legacy",
+            confidence=1.0 if slot_cost > 0 else 0.0,
+            margin=1.0 if slot_cost > 0 else 0.0,
+            signature=self._snapshot_shop_signature(snapshot),
+        )
+
+    @staticmethod
+    def _shop_detail_is_confident(detail: ShopSlotVision) -> bool:
+        minimum_confidence = BUY_SOURCE_MIN_CONFIDENCE.get(detail.source, 1.0)
+        return bool(detail.name) and detail.confidence >= minimum_confidence
+
+    def _has_confirmed_or_inferred_shop_cost(self, snapshot: UISnapshot) -> bool:
+        if any(cost > 0 for cost in snapshot.shop_costs[:5]):
+            return True
+        for detail in snapshot.shop_details[:5]:
+            if not detail.name:
+                continue
+            champion_name = self._normalize_name(detail.name)
+            if not champion_name or champion_name not in self.buy_targets:
+                continue
+            if not self._shop_detail_is_confident(detail):
+                continue
+            if self._resolve_shop_detail_cost(detail, config.get_champion_cost(champion_name)) > 0:
+                return True
+        return False
+
+    @staticmethod
+    def _resolve_shop_detail_cost(detail: ShopSlotVision, config_cost: int) -> int:
+        if (
+            config_cost > 0
+            and detail.source == "ocr"
+            and detail.cost <= 0
+            and detail.confidence < OCR_EXPECTED_COST_FALLBACK_CONFIDENCE
+        ):
+            return 0
+        if config_cost > 0 and detail.source != "legacy":
+            return config_cost
+        if (
+            config_cost > 0
+            and detail.source == "legacy"
+            and detail.cost > 0
+        ):
+            return config_cost
+        if detail.cost > 0:
+            return detail.cost
+        return 0
+
+    def _should_log_shop_scan(self, snapshot: UISnapshot, current_time: float) -> bool:
+        signature = tuple(
+            (
+                self._normalize_name(snapshot.shop[idx]) if idx < len(snapshot.shop) else "",
+                int(snapshot.shop_costs[idx]) if idx < len(snapshot.shop_costs) else 0,
+            )
+            for idx in range(5)
+        )
+        if signature != self.last_shop_log_signature or (current_time - self.last_shop_log_at) >= 1.5:
+            self.last_shop_log_signature = signature
+            self.last_shop_log_at = current_time
+            return True
+        return False
+
+    def _log_no_target_detected(self, snapshot: UISnapshot) -> None:
+        if not self.buy_targets:
+            return
+        current_time = time.monotonic()
+        if self._should_log_shop_scan(snapshot, current_time):
+            logger.info("  No buy target detected in shop (targets=%s)", self.buy_priority[:5])
+
+    def _prune_recent_shop_buys(self, current_time: float | None = None) -> None:
+        now = time.monotonic() if current_time is None else current_time
+        stale_keys = [
+            key
+            for key, bought_at in self.recent_shop_buys.items()
+            if (now - bought_at) >= RECENT_SHOP_BUY_COOLDOWN_SECONDS
+        ]
+        for key in stale_keys:
+            self.recent_shop_buys.pop(key, None)
 
     def _handle_positioning(self, snapshot: UISnapshot) -> None:
         if not self.last_positioning_plan.positions:
@@ -384,6 +547,7 @@ class GameStateMachine:
     def _normalize_name(name: str | None) -> str:
         return config.normalize_champion_name(name)
 
+    @staticmethod
     def _board_has_space(snapshot: UISnapshot) -> bool:
         if snapshot.level <= 0:
             return False
@@ -400,13 +564,5 @@ class GameStateMachine:
                 return idx
         return None
 
-    def _carry_target_copies(self) -> int:
-        """Get target copies for carry (default 3 for 2-star)."""
-        carry = self.comp.get("carry", "")
-        carry_cost = config.get_champion_cost(carry)
-        # 1-2 cost = 3 copies (2-star), 3+ cost = 3 copies (2-star)
-        return 3 if carry_cost >= 3 else 3
-
 
 __all__ = ["GameStateMachine"]
-

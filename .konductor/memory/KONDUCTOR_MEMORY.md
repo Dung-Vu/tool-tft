@@ -4,6 +4,16 @@
 
 ---
 
+## Current Core Runtime (2026-04-24)
+
+- Core mode is manual buy + optional positioning only.
+- No economy engine, no auto-roll, no item combining in active runtime.
+- Active buy source of truth: `comps/buy_rules.json` with `mode=replace` by default.
+- Realtime planning path: `main.py` -> `capture_shop_snapshot()` -> `GameStateMachine.run_realtime_shop_tick()`.
+- EasyOCR loads in background via `OCRReaderProvider`; template fallback should work before OCR is ready.
+- `--dry-run` is expected to prevent real input and should be used for runtime validation.
+- Current verification baseline: 70 tests passed with `.venv\Scripts\python.exe -m pytest tests/ -v`.
+
 ## 🚫 Anti-Patterns (DO NOT DO)
 
 ### Vision & OCR
@@ -13,26 +23,24 @@
 - **DON'T** modify OCR thresholds without testing
 - **DON'T** use `pyautogui` for capture — use `mss`
 
-### Champion & Item Handling
+### Champion Handling
 
 - **DON'T** compare champion names directly — use `normalize_champion_name()`
 - **DON'T** hardcode champion costs — use `CHAMPION_COSTS`
-- **DON'T** assume item names match — use `normalize_item_name()`
-- **DON'T** modify `ITEM_RECIPES` without updating components
+- **DON'T** reintroduce item logic into core unless the user explicitly asks
 
 ### Game State
 
-- **DON'T** poll faster than 0.35s
+- **DON'T** lower realtime shop tick below 0.10s without profiling evidence
 - **DON'T** send inputs during combat phase
-- **DON'T** click shop without checking `shop_locked`
-- **DON'T** buy XP without checking economy budget
+- **DON'T** click shop unless champion is in `buy_targets` and slot cost is confirmed
+- **DON'T** reintroduce auto-XP/auto-roll unless the user explicitly asks
 
 ### Economy
 
-- **DON'T** roll below interest thresholds (10/20/30/40/50)
-- **DON'T** fast-8 without HP buffer (>50 HP)
-- **DON'T** slow-roll without level requirement met
-- **DON'T** panic roll without checking `panic_hp`
+- Economy is currently removed from core runtime.
+- Treat old economy notes as archived context, not active behavior.
+- Do not add economy gates back into auto-buy without explicit user request.
 
 ### Positioning
 
@@ -96,11 +104,18 @@ Panic: HP < 35 → roll down to 20g
 ### Item Combination
 
 ```
-1. Detect item bench (10 slots)
-2. Match components against templates
-3. Check recipe in `item_data.py`
-4. Combine if 2 components match
+Removed from active core runtime.
+Do not use old item bench APIs or `ITEM_RECIPES` as active contracts.
 ```
+
+### Runtime Lessons 2026-04-24
+
+- `--dry-run` must call `input_handler.set_dry_run()` before any input helpers are used.
+- Capture origin must match the actual screenshot crop; input coordinates remain absolute desktop coordinates.
+- `normalize_champion_name()` must canonicalize case-insensitively (`nami` -> `Nami`).
+- Shop-name OCR regions should be cached; avoid importing `name_coords.py` every tick.
+- Realtime shop scan logs should be throttled by shop signature to avoid log I/O becoming latency.
+- Stale APIs from removed features, such as item bench regions, should be deleted instead of kept as broken compatibility.
 
 ## ⚡ Token Optimization
 
@@ -118,4 +133,4 @@ Panic: HP < 35 → roll down to 20g
 
 ---
 
-**Last Updated:** 2026-04-19
+**Last Updated:** 2026-04-24

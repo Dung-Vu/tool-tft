@@ -356,6 +356,48 @@ repo-root/
 
 ---
 
+## ADR-010: Core Runtime Simplification and Realtime Manual Buy
+
+**Date:** 2026-04-24  
+**Status:** Accepted  
+**Context:** User needs fast manual retargeting without stopping/restarting bot, and old economy/item architecture no longer matches active core runtime.
+
+### Decision
+Use `comps/buy_rules.json` as the active buy source of truth and keep runtime focused on manual buy + optional positioning.
+
+### Architecture
+```python
+while running:
+    core_snapshot = capture_core_snapshot(...)
+    maybe_reload_buy_rules()
+
+    if auto_mode and core_snapshot.is_planning():
+        shop_snapshot = capture_shop_snapshot(..., buy_targets=game.buy_targets)
+        game.run_realtime_shop_tick(shop_snapshot)
+
+    if new_round and auto_positioning:
+        full_snapshot = capture_ui_snapshot(...)
+        position_units(full_snapshot)
+```
+
+### Consequences
+- ✅ User can edit auto-buy targets while bot is running.
+- ✅ Startup is faster because EasyOCR loads in background via `OCRReaderProvider`.
+- ✅ Shop scan avoids repeated config imports by caching name OCR regions.
+- ✅ Logs stay usable because repeated unchanged shop scans are throttled.
+- ✅ `--dry-run` is a real safety path for runtime validation.
+- ⚠️ Auto-buy intentionally does not use economy or bench/board-space gates.
+- ⚠️ Slot cost must still be confirmed to reduce false-buy risk.
+
+### Implementation
+- `main.py`: hot-reload buy rules, `OCRReaderProvider`, shop-only capture origin.
+- `launcher_ui.py`: quick target entry + auto-save.
+- `vision_core.py`: target template shortcut, OCR region caching.
+- `game_state.py`: realtime shop tick, duplicate-buy debounce, throttled scan logs.
+- `config.py`: case-insensitive champion canonicalization, default buy mode `replace`.
+
+---
+
 ## Future ADRs (TBD)
 
 - [ ] Opponent scout integration
@@ -366,5 +408,5 @@ repo-root/
 
 ---
 
-**Last Updated:** 2026-04-19  
+**Last Updated:** 2026-04-24  
 **Maintained By:** AI agents + human oversight

@@ -36,6 +36,37 @@ class BuyRulesTests(unittest.TestCase):
         self.assertEqual(rules["exclude"], ["Jax"])
         self.assertEqual(rules["priority"], ["BelVeth", "KaiSa"])
 
+    def test_load_buy_rules_defaults_to_manual_replace_mode(self) -> None:
+        payload = {
+            "champions": ["Nami"],
+        }
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tmp:
+            json.dump(payload, tmp)
+            tmp_path = tmp.name
+
+        try:
+            rules = config.load_buy_rules(tmp_path)
+        finally:
+            os.unlink(tmp_path)
+
+        self.assertEqual(rules["mode"], "replace")
+        self.assertEqual(rules["champions"], ["Nami"])
+
+    def test_load_buy_rules_accepts_comma_separated_champion_string(self) -> None:
+        payload = {
+            "champions": "nami, miss fortune",
+        }
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tmp:
+            json.dump(payload, tmp)
+            tmp_path = tmp.name
+
+        try:
+            rules = config.load_buy_rules(tmp_path)
+        finally:
+            os.unlink(tmp_path)
+
+        self.assertEqual(rules["champions"], ["Nami", "MissFortune"])
+
     def test_resolve_buy_targets_merge_mode(self) -> None:
         rules = {
             "mode": "merge",

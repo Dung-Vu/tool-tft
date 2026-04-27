@@ -31,7 +31,7 @@ class PositioningAI:
             return PositioningPlan(mode="default", positions={}, notes="no board positions configured")
 
         mode = self._choose_mode(snapshot)
-        carry = self.comp.get("carry")
+        carry = config.normalize_champion_name(self.comp.get("carry"))
 
         if mode == "anti_assassin" and carry in positions:
             carry_row, _carry_col = positions[carry]

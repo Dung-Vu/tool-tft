@@ -76,7 +76,7 @@ UI features:
 | ------- | ---------------------- |
 | `F1`    | Toggle AUTO MODE       |
 | `SPACE` | Manual round           |
-| `R`     | Reroll shop            |
+| `D`     | Refresh shop           |
 | `F`     | Buy XP                 |
 | `B`     | Toggle AUTO-BUY on/off |
 | `ESC`   | Quit                   |

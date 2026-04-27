@@ -5,11 +5,24 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
-import tkinter as tk
-from tkinter import messagebox, ttk
+from collections.abc import Iterable
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+try:
+    import tkinter as tk
+    from tkinter import messagebox, ttk
+except ModuleNotFoundError:
+    tk = None
+    messagebox = None
+    ttk = None
 
 import config
 
@@ -20,8 +33,63 @@ BOT_SCRIPT = "main.py"
 PROCESS_EXIT_MARKER = "__PROCESS_EXIT__"
 
 
-class BotLauncherUI(tk.Tk):
+def normalize_champion_entries(raw_text: str, known_champions: Iterable[str] | None = None) -> tuple[list[str], list[str]]:
+    known_lookup = {
+        config.normalize_champion_name(champion_name).lower(): config.normalize_champion_name(champion_name)
+        for champion_name in (known_champions or [])
+    }
+    champions: list[str] = []
+    unknown: list[str] = []
+
+    def add_champion(raw_name: str) -> bool:
+        champion_name = config.normalize_champion_name(raw_name)
+        if not champion_name:
+            return True
+        if known_lookup:
+            canonical_name = known_lookup.get(champion_name.lower())
+            if canonical_name is None:
+                return False
+            champion_name = canonical_name
+        if champion_name not in champions:
+            champions.append(champion_name)
+        return True
+
+    for raw_entry in re.split(r"[,;\n|]+", raw_text):
+        raw_entry = raw_entry.strip()
+        if not raw_entry:
+            continue
+
+        if add_champion(raw_entry):
+            continue
+
+        words = raw_entry.split()
+        if len(words) <= 1:
+            unknown.append(raw_entry)
+            continue
+
+        index = 0
+        while index < len(words):
+            matched = False
+            for end in range(len(words), index, -1):
+                candidate = " ".join(words[index:end])
+                if add_champion(candidate):
+                    index = end
+                    matched = True
+                    break
+            if not matched:
+                unknown.append(words[index])
+                index += 1
+
+    return champions, unknown
+
+
+_TkBase = tk.Tk if tk is not None else object
+
+
+class BotLauncherUI(_TkBase):
     def __init__(self) -> None:
+        if tk is None:
+            raise RuntimeError("tkinter is required to run launcher_ui.py")
         super().__init__()
         self.title("TFT Bot V5 - Dieu Khien")
         self.geometry("1200x700")
@@ -39,6 +107,8 @@ class BotLauncherUI(tk.Tk):
         self.dry_run_var = tk.BooleanVar(value=False)
         self.mode_var = tk.StringVar(value="replace")
         self.auto_positioning_var = tk.BooleanVar(value=True)
+        self.search_var = tk.StringVar()
+        self.quick_targets_var = tk.StringVar()
 
         self._build_layout()
         self._load_buy_rules_file()
@@ -49,8 +119,8 @@ class BotLauncherUI(tk.Tk):
         root = ttk.Frame(self, padding=4)
         root.pack(fill="both", expand=True)
         root.columnconfigure(0, weight=1)
-        root.rowconfigure(0, weight=1)
         root.rowconfigure(1, weight=2)
+        root.rowconfigure(3, weight=2)
 
         control = ttk.LabelFrame(root, text="Dieu Khien Bot", padding=6)
         control.grid(row=0, column=0, sticky="ew", pady=(0, 4))
@@ -86,8 +156,11 @@ class BotLauncherUI(tk.Tk):
         available_frame = ttk.Frame(buy_rules)
         available_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
         available_frame.columnconfigure(0, weight=1)
-        available_frame.rowconfigure(0, weight=1)
+        available_frame.rowconfigure(2, weight=1)
         ttk.Label(available_frame, text="Tuong co the mua").grid(row=0, column=0, sticky="w")
+        search_entry = ttk.Entry(available_frame, textvariable=self.search_var)
+        search_entry.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(2, 4))
+        search_entry.bind("<KeyRelease>", lambda _event: self.refresh_available_list())
 
         self.available_listbox = tk.Listbox(
             available_frame,
@@ -96,9 +169,11 @@ class BotLauncherUI(tk.Tk):
             height=12,
             font=("Segoe UI", 9),
         )
-        self.available_listbox.grid(row=1, column=0, sticky="nsew")
+        self.available_listbox.grid(row=2, column=0, sticky="nsew")
+        self.available_listbox.bind("<Double-Button-1>", lambda _event: self.add_selected_to_auto_buy())
+        self.available_listbox.bind("<Return>", lambda _event: self.add_selected_to_auto_buy())
         available_scroll = ttk.Scrollbar(available_frame, orient="vertical", command=self.available_listbox.yview)
-        available_scroll.grid(row=1, column=1, sticky="ns")
+        available_scroll.grid(row=2, column=1, sticky="ns")
         self.available_listbox.config(yscrollcommand=available_scroll.set)
 
         controls_frame = ttk.Frame(buy_rules)
@@ -113,7 +188,7 @@ class BotLauncherUI(tk.Tk):
         auto_buy_frame = ttk.Frame(buy_rules)
         auto_buy_frame.grid(row=0, column=2, sticky="nsew")
         auto_buy_frame.columnconfigure(0, weight=1)
-        auto_buy_frame.rowconfigure(0, weight=1)
+        auto_buy_frame.rowconfigure(1, weight=1)
         ttk.Label(auto_buy_frame, text="Danh sach auto-buy").grid(row=0, column=0, sticky="w")
 
         self.auto_buy_listbox = tk.Listbox(
@@ -124,15 +199,26 @@ class BotLauncherUI(tk.Tk):
             font=("Segoe UI", 9),
         )
         self.auto_buy_listbox.grid(row=1, column=0, sticky="nsew")
+        self.auto_buy_listbox.bind("<Delete>", lambda _event: self.remove_selected_from_auto_buy())
+        self.auto_buy_listbox.bind("<BackSpace>", lambda _event: self.remove_selected_from_auto_buy())
         auto_buy_scroll = ttk.Scrollbar(auto_buy_frame, orient="vertical", command=self.auto_buy_listbox.yview)
         auto_buy_scroll.grid(row=1, column=1, sticky="ns")
         self.auto_buy_listbox.config(yscrollcommand=auto_buy_scroll.set)
 
-        for champion_name in self.all_champions:
-            self.available_listbox.insert("end", champion_name)
+        quick_frame = ttk.Frame(root)
+        quick_frame.grid(row=2, column=0, sticky="ew", pady=(0, 4))
+        quick_frame.columnconfigure(1, weight=1)
+        ttk.Label(quick_frame, text="Nhap nhanh").grid(row=0, column=0, sticky="w", padx=(0, 4))
+        quick_entry = ttk.Entry(quick_frame, textvariable=self.quick_targets_var)
+        quick_entry.grid(row=0, column=1, sticky="ew", padx=(0, 4))
+        quick_entry.bind("<Return>", lambda _event: self.apply_quick_targets(replace=True))
+        ttk.Button(quick_frame, text="Ap dung", command=lambda: self.apply_quick_targets(replace=True)).grid(row=0, column=2, padx=(0, 2))
+        ttk.Button(quick_frame, text="Them", command=lambda: self.apply_quick_targets(replace=False)).grid(row=0, column=3)
+
+        self.refresh_available_list()
 
         log_frame = ttk.LabelFrame(root, text="Log Runtime", padding=4)
-        log_frame.grid(row=2, column=0, sticky="nsew")
+        log_frame.grid(row=3, column=0, sticky="nsew")
         log_frame.columnconfigure(0, weight=1)
         log_frame.rowconfigure(1, weight=1)
 
@@ -168,6 +254,13 @@ class BotLauncherUI(tk.Tk):
     def _selected_indices(listbox: tk.Listbox) -> list[int]:
         return list(listbox.curselection())
 
+    def refresh_available_list(self) -> None:
+        query = config.normalize_champion_name(self.search_var.get()).lower()
+        self.available_listbox.delete(0, "end")
+        for champion_name in self.all_champions:
+            if not query or query in champion_name.lower():
+                self.available_listbox.insert("end", champion_name)
+
     def add_selected_to_auto_buy(self) -> None:
         selected = [self.available_listbox.get(idx) for idx in self._selected_indices(self.available_listbox)]
         if not selected:
@@ -181,7 +274,8 @@ class BotLauncherUI(tk.Tk):
             if champion_key and champion_key not in current:
                 current.append(champion_key)
         self._set_listbox_items(self.auto_buy_listbox, current)
-        self.append_log(f"[ui] Da them {len(selected)} tuong vao danh sach auto-buy (MANUAL mode)")
+        self.append_log(f"[ui] Da them {len(selected)} tuong vao danh sach auto-buy")
+        self._autosave_buy_rules_file()
 
     def remove_selected_from_auto_buy(self) -> None:
         selected_indices = set(self._selected_indices(self.auto_buy_listbox))
@@ -194,6 +288,7 @@ class BotLauncherUI(tk.Tk):
         removed_count = len(current) - len(updated)
         self._set_listbox_items(self.auto_buy_listbox, updated)
         self.append_log(f"[ui] Da xoa {removed_count} tuong khoi danh sach auto-buy")
+        self._autosave_buy_rules_file()
 
     def clear_auto_buy(self) -> None:
         if not self._listbox_items(self.auto_buy_listbox):
@@ -203,6 +298,7 @@ class BotLauncherUI(tk.Tk):
 
         self.auto_buy_listbox.delete(0, "end")
         self.append_log("[ui] Da xoa toan bo danh sach auto-buy")
+        self._autosave_buy_rules_file()
 
     def move_auto_buy_selection(self, delta: int) -> None:
         indices = self._selected_indices(self.auto_buy_listbox)
@@ -219,18 +315,44 @@ class BotLauncherUI(tk.Tk):
         items[index], items[target] = items[target], items[index]
         self._set_listbox_items(self.auto_buy_listbox, items)
         self.auto_buy_listbox.selection_set(target)
+        self._autosave_buy_rules_file()
 
-    def save_buy_rules_file(self) -> None:
+    def apply_quick_targets(self, replace: bool) -> None:
+        champions, unknown = normalize_champion_entries(self.quick_targets_var.get(), self.all_champions)
+        if unknown:
+            messagebox.showerror("Khong nhan dien duoc tuong", ", ".join(unknown))
+            return
+        if not champions:
+            return
+
+        self.mode_var.set("replace")
+        current = [] if replace else self._listbox_items(self.auto_buy_listbox)
+        for champion_name in champions:
+            if champion_name not in current:
+                current.append(champion_name)
+
+        self._set_listbox_items(self.auto_buy_listbox, current)
+        action = "Doi danh sach" if replace else "Them nhanh"
+        self.append_log(f"[ui] {action}: {', '.join(champions)}")
+        self._autosave_buy_rules_file()
+
+    def save_buy_rules_file(self) -> bool:
+        return self._write_buy_rules_file(allow_empty_prompt=True)
+
+    def _autosave_buy_rules_file(self) -> None:
+        self._write_buy_rules_file(allow_empty_prompt=False, autosave=True)
+
+    def _write_buy_rules_file(self, allow_empty_prompt: bool, autosave: bool = False) -> bool:
         champions = self._listbox_items(self.auto_buy_listbox)
         mode = self.mode_var.get().strip().lower() or "replace"
 
         if mode not in {"comp", "merge", "replace"}:
             messagebox.showerror("Mode khong hop le", "Mode phai la comp / merge / replace.")
-            return
+            return False
 
-        if mode == "replace" and not champions:
+        if allow_empty_prompt and mode == "replace" and not champions:
             if not messagebox.askyesno("Xac nhan", "Danh sach auto-buy rong. Bot se khong mua tuong nao. Tiep tuc?"):
-                return
+                return False
 
         if mode == "comp":
             self.append_log("[ui] Luu y: mode='comp' se mua theo comp, bo qua danh sach auto-buy.")
@@ -243,10 +365,16 @@ class BotLauncherUI(tk.Tk):
         }
 
         os.makedirs(COMP_DIR, exist_ok=True)
-        with open(BUY_RULES_PATH, "w", encoding="utf-8") as output:
+        temp_path = f"{BUY_RULES_PATH}.tmp"
+        with open(temp_path, "w", encoding="utf-8") as output:
             json.dump(rules, output, ensure_ascii=False, indent=4)
-        self.append_log(f"[ui] Da luu buy-rules ({mode}): {BUY_RULES_PATH}")
-        self.append_log(f"[ui] Bot se mua: {', '.join(champions) if champions else 'khong co'}")
+        os.replace(temp_path, BUY_RULES_PATH)
+
+        prefix = "Auto-save" if autosave else "Da luu"
+        self.append_log(f"[ui] {prefix} buy-rules ({mode}): {', '.join(champions) if champions else 'khong co'}")
+        if self.process and self.process.poll() is None:
+            self.append_log("[ui] Bot dang chay se tu nap lai danh sach moi trong vai tick.")
+        return True
 
     def _load_buy_rules_file(self) -> None:
         if not os.path.exists(BUY_RULES_PATH):
@@ -269,7 +397,8 @@ class BotLauncherUI(tk.Tk):
             messagebox.showinfo("Thong bao", "Bot dang chay. Hay stop truoc khi start lai.")
             return
 
-        self.save_buy_rules_file()
+        if not self.save_buy_rules_file():
+            return
 
         command = [sys.executable, BOT_SCRIPT, "--comp", "comps/custom_comp.json", "--auto-start"]
         if self.dry_run_var.get():
@@ -356,11 +485,13 @@ class BotLauncherUI(tk.Tk):
 
 
 def main() -> None:
+    if tk is None:
+        raise SystemExit("tkinter is required to run launcher_ui.py")
     app = BotLauncherUI()
     app.mainloop()
 
 
-__all__ = ["BotLauncherUI", "main"]
+__all__ = ["BotLauncherUI", "main", "normalize_champion_entries"]
 
 
 if __name__ == "__main__":

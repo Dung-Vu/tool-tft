@@ -29,6 +29,8 @@ class CompDataTests(unittest.TestCase):
         self.assertEqual(config.normalize_champion_name("KaiSa"), "KaiSa")
         self.assertEqual(config.normalize_champion_name("Bel'Veth"), "BelVeth")
         self.assertEqual(config.normalize_champion_name("Twisted Fate"), "TwistedFate")
+        self.assertEqual(config.normalize_champion_name("nami"), "Nami")
+        self.assertEqual(config.normalize_champion_name("miss fortune"), "MissFortune")
 
     def test_get_champion_cost(self) -> None:
         """Test champion cost lookup."""

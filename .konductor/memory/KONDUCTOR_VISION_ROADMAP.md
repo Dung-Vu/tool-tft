@@ -1,7 +1,7 @@
 # KONDUCTOR_VISION_ROADMAP.md — Project Vision & Goals (Core Version)
 
 **Project:** TFT Bot V5 Core — Auto Chess Automation
-**Set:** 17 (Space Gods) | **Focus:** Buy, Roll, Positioning
+**Set:** 17 (Space Gods) | **Focus:** Manual Buy, Realtime Shop Scan, Optional Positioning
 
 ---
 
@@ -16,11 +16,10 @@
 ### Solution (Core Version)
 
 - **Phase-driven automation** — detect planning/combat phases
-- **Economy AI** — optimize gold (fast-8, slow-roll, panic)
-- **Auto buy** — purchase champions based on comp config
-- **Auto roll** — reroll according to economy budget
+- **Manual buy rules** — purchase champions from user-controlled `buy_rules.json`
+- **Realtime shop scan** — keep buying targets during planning without restarting bot
 - **Smart positioning** — adaptive, anti-assassin, anti-shroud
-- **Item combination** — auto combine when components available
+- **Simple core** — no economy, no auto-roll, no item combining
 
 ## 🏆 Success Criteria
 
@@ -28,16 +27,17 @@
 
 - [x] Auto-detect round phases
 - [x] Auto buy champions from shop
-- [x] Roll/reroll shop per budget
 - [x] Position units intelligently
-- [x] Combine items automatically
-- [x] Economy management (fast-8, slow-roll, panic)
 - [x] Support custom compositions via JSON
+- [x] Hot-reload manual buy rules
+- [x] Realtime shop tick during planning
+- [x] Dry-run mode that does not send real input
+- [x] Background EasyOCR loading with template fallback
 
 ### Quality Goals
 
 - [x] Type hints throughout
-- [x] Test suite (`tests/` — 37 passed)
+- [x] Test suite (`tests/` — 70 passed)
 - [x] Modular architecture
 - [x] Resolution scaling support
 - [x] Debug frame saving
@@ -53,11 +53,11 @@
 ### V5 Core (Current)
 
 - ✅ Auto phase detection
-- ✅ Economy engine
-- ✅ Auto buy champions
-- ✅ Auto roll/reroll
-- ✅ Positioning AI
-- ✅ Item combination
+- ✅ Manual buy champions
+- ✅ Realtime shop scan
+- ✅ Hot-reload buy rules
+- ✅ Optional positioning AI
+- ✅ Dry-run verification
 - ✅ Konductor Workflow
 
 ### V5.1 — Enhanced Vision
@@ -75,7 +75,8 @@
 
 ### V5.3 — Quality of Life
 
-- [ ] GUI for comp selection
+- [x] GUI for manual buy list
+- [ ] In-game status overlay
 - [ ] Discord webhook notifications
 - [ ] Replay export
 
@@ -107,15 +108,15 @@
 Core bot handles:
 
 - Buying champions
-- Rolling shop
-- Positioning units
+- Realtime target scanning
+- Positioning units when enabled
 
 Player focuses on:
 
 - Strategic decisions (pivot timing, augments)
-- Macro play (economy, timing windows)
+- Macro play (economy, rolling, timing windows)
 - Learning without burnout
 
 ---
 
-**Last Updated:** 2026-04-19
+**Last Updated:** 2026-04-24

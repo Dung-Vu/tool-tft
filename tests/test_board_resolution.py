@@ -7,8 +7,10 @@ from board import (
     scale_coordinate,
     scale_region,
     get_resolution_config,
+    get_uncalibrated_resolution_warning,
     BASE_RESOLUTION,
 )
+from unittest.mock import patch
 
 
 class TestScaleFactor:
@@ -94,3 +96,17 @@ class TestResolutionConfig:
     def test_base_resolution_is_1920x1080(self):
         """BASE_RESOLUTION should be 1920x1080."""
         assert BASE_RESOLUTION == (1920, 1080)
+
+    def test_uncalibrated_non_base_resolution_returns_warning(self):
+        with patch("board.has_calibration", return_value=False):
+            warning = get_uncalibrated_resolution_warning((2560, 1440))
+
+        assert warning is not None
+        assert "2560x1440" in warning
+        assert "1920x1080" in warning
+
+    def test_base_resolution_does_not_warn_without_calibration(self):
+        with patch("board.has_calibration", return_value=False):
+            warning = get_uncalibrated_resolution_warning(BASE_RESOLUTION)
+
+        assert warning is None

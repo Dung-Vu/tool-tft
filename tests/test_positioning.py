@@ -30,6 +30,24 @@ class PositioningTests(unittest.TestCase):
         self.assertEqual(plan.positions["Kalista"], (2, 2))
         self.assertEqual(plan.positions["Seraphine"], (2, 4))
 
+    def test_build_plan_normalizes_carry_name_before_mode_adjustments(self) -> None:
+        ai = PositioningAI(
+            {
+                "carry": "Kai'Sa",
+                "board_positions": {
+                    "KaiSa": (3, 6),
+                    "Leona": (2, 3),
+                },
+                "positioning": {
+                    "default_mode": "anti_shroud",
+                },
+            }
+        )
+
+        plan = ai.build_plan(UISnapshot())
+
+        self.assertEqual(plan.positions["KaiSa"], (3, 5))
+
 
 if __name__ == "__main__":
     unittest.main()

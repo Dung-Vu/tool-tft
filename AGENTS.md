@@ -30,6 +30,71 @@ d:\tool-tft\
 
 **Guardrails:** KHÔNG browser tools. LUÔN chạy tests.
 
+### Sub-Agent Usage
+
+This repo grants standing authorization to use Codex-native sub-agents. When
+the user is working with Codex in this repo, the parent agent may proactively
+spawn `explorer` or `worker` agents without asking for extra permission each
+time.
+
+Sub-agents may be used across any file, module, or folder when the task scope
+benefits from parallel investigation or implementation. This authorization
+does not bypass repo guardrails, filesystem sandbox limits, or explicit user
+instructions. The parent agent owns planning, integration, final review, and
+test execution.
+
+Default KRouter model policy:
+
+- Parent/main agent: `gpt-5.5` with `model_reasoning_effort = "high"`
+- Sub-agent workers/explorers: `gpt-5.3-codex` with high reasoning effort
+- Use a different sub-agent model only when the user requests it or the task
+  clearly needs a different latency/cost/reasoning tradeoff.
+
+#### Allowed Roles
+
+| Role       | Use For                                      | Write Access |
+| ---------- | -------------------------------------------- | ------------ |
+| `explorer` | Read-only repo investigation, architecture lookup, test discovery | None |
+| `worker`   | Bounded implementation in assigned files/modules | Explicit assigned scope only |
+
+Prefer using sub-agents proactively for repo investigation, test discovery,
+multi-file analysis, and bounded implementation work. Do not delegate urgent
+blocking work if the next parent-agent step must wait for it; do that work
+locally. Spawn workers only when each worker has a clear write scope, and tell
+workers they are not alone in the codebase.
+
+#### Required Prompt Rules
+
+Every sub-agent prompt must inherit these repo rules:
+
+- Read `KONDUCTOR.md`, `docs/CHECK_IN.md`, and `.konductor/memory/` first.
+- Do not use browser tools.
+- Do not touch `archives/` unless the user explicitly asks for archive work.
+- Respect `get_scale_factor()` for coordinates.
+- Use `normalize_champion_name()` for champion comparisons.
+- Preserve module `__all__` exports and use type hints where practical.
+- Do not revert user changes or edits made by other agents.
+
+#### Prompt Template
+
+```text
+Role: <explorer|worker>
+Context: Read KONDUCTOR.md, docs/CHECK_IN.md, and .konductor/memory/ first.
+Repo rules: No browser tools. Do not touch archives/. Do not revert user or
+other-agent changes. Respect get_scale_factor(), normalize_champion_name(),
+__all__, and type hints.
+
+Owned files/modules:
+- <explicit paths or "read-only">
+
+Task:
+- <bounded task>
+
+Expected output:
+- <findings or changed files>
+- <tests/verification performed or why not run>
+```
+
 ---
 
 ## Project Structure (Core Version)

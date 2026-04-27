@@ -1,12 +1,12 @@
 {
     "mode": "replace",
     "champions": [
-        "Caitlyn",
-        "Aatrox"
+        "Aatrox",
+        "Caitlyn"
     ],
     "exclude": [],
     "priority": [
-        "Caitlyn",
-        "Aatrox"
+        "Aatrox",
+        "Caitlyn"
     ]
 }

@@ -1,6 +1,6 @@
 # KONDUCTOR.md — Hệ Thống Điều Phối AI cho TFT Bot V5 Core
 
-**Phiên bản:** 3.0.0 | **Cập nhật:** 2026-04-19
+**Phiên bản:** 3.1.0 | **Cập nhật:** 2026-04-24
 
 ---
 
@@ -10,14 +10,15 @@ TFT Bot V5 Core — Bot tự động hóa bằng computer vision cho Teamfight T
 
 **Tập trung vào core features:**
 
-- Auto mua tướng (manual buy list)
-- Xắp xếp đội hình (positioning)
+- Auto mua tướng theo manual buy list
+- Realtime shop scan/mua trong planning phase
+- Xắp xếp đội hình (positioning, optional)
 
 ## 📦 Tech Stack
 
 - **Ngôn ngữ:** Python 3.11-3.13
 - **Thư viện chính:** OpenCV, NumPy, MSS (chụp màn hình), keyboard (nhập liệu), EasyOCR
-- **Vision:** Template matching, OCR cho shop detection
+- **Vision:** Template matching, EasyOCR shop-name detection, OCR background loader
 - **Kiến trúc:** Tự động hóa theo phase (phát hiện planning/combat/carousel)
 - **Nền tảng:** Windows 10/11, cửa sổ borderless 1920x1080
 
@@ -26,7 +27,8 @@ TFT Bot V5 Core — Bot tự động hóa bằng computer vision cho Teamfight T
 Tự động hóa gameplay TFT với:
 
 - Tự động phát hiện phase (planning/combat/carousel)
-- **MANUAL BUY MODE** — Chỉ mua theo danh sách user config (buy_rules.json)
+- **MANUAL BUY MODE** — Chỉ mua theo danh sách user config (`buy_rules.json`)
+- **REALTIME SHOP MODE** — Poll shop liên tục trong planning bằng lightweight snapshot
 - Xắp xếp đội hình (adaptive, anti-assassin, auto-positioning optional)
 - **SIMPLE MODE** — Không economy, không roll tự động, không item combining
 
@@ -50,7 +52,7 @@ Tự động hóa gameplay TFT với:
 
 - TFT phải chạy ở 1920x1080 borderless windowed
 - Cần calibration cho resolution custom
-- Shop detection: OCR-first với template fallback
+- Shop detection: target-template shortcut + OCR fallback khi EasyOCR ready
 
 ## 📁 Files Quan Trọng (Core Version)
 
@@ -96,7 +98,7 @@ Custom: `python main.py --comp comps\custom_comp.json`
 | ------- | ---------------------- |
 | `F1`    | Bật AUTO MODE          |
 | `SPACE` | Manual planning cycle  |
-| `R`     | Reroll shop (manual)   |
+| `D`     | Refresh shop (manual)  |
 | `F`     | Buy XP (manual)        |
 | `B`     | Toggle AUTO-BUY on/off |
 | `ESC`   | Dừng bot               |
@@ -114,8 +116,8 @@ Custom: `python main.py --comp comps\custom_comp.json`
 - **Set:** 17 (Space Gods)
 - **Trạng thái:** Core v3.0 — No Economy, No Items
 - **Tính năng:** Manual buy, positioning (optional)
-- **Speed:** ~50-100ms/round (no positioning), ~150ms (with positioning)
-- **Tests:** 42 passed
+- **Speed:** realtime shop tick 0.10s; EasyOCR load background, template fallback trước
+- **Tests:** 70 passed (`.venv\Scripts\python.exe -m pytest tests/ -v`)
 
 ---
 
@@ -182,19 +184,33 @@ Custom: `python main.py --comp comps\custom_comp.json`
 - Default: `mode=replace` (ignore comp, only buy from list)
 - UI: Checkbox for Auto Positioning (disable for max speed)
 - Config: `comps/buy_rules.json` với danh sách champions
+- Runtime hot-reload: sửa UI/JSON xong bot tự nạp lại danh sách mua
+- `--dry-run` thật sự bật dry-run input mode, dùng để test không click thật
 
 ---
 
 ## Current Bot Flow
 
 ```
-1. Capture snapshot (shop only, no OCR)
-2. If AUTO-BUY ON:
-   - Scan shop for buy_targets
-   - Buy champions if bench/board space
+1. Poll core snapshot for phase/in-game state
+2. During planning:
+   - Hot-reload `comps/buy_rules.json` when changed
+   - Capture shop-only region
+   - Detect `buy_targets` with target templates + OCR when ready
+   - Confirm slot cost, then click matching targets
 3. If AUTO-POSITIONING ON:
+   - Capture full snapshot
    - Position champions per board_positions
-4. Wait for combat → repeat
+4. During combat/carousel:
+   - Poll only, no buy actions
 ```
 
 **No economy logic, no item logic, no auto-roll, no auto-XP.**
+
+### Recent Runtime Fixes (2026-04-24)
+
+- EasyOCR loads in background via `OCRReaderProvider` so startup is not blocked.
+- Shop-name OCR regions are cached; `name_coords.py` is not re-imported every tick.
+- Realtime shop logs are throttled by shop signature to avoid log spam.
+- Champion names canonicalize case-insensitively (`nami` -> `Nami`).
+- Removed stale item-region API from `vision/regions.py`.

@@ -133,7 +133,7 @@ def move_to(x: int, y: int) -> None:
     _send_input(inp)
 
 
-def _do_click(clicks: int = 1, interval: float = 0.2) -> None:
+def _do_click(clicks: int = 1, interval: float = 0.2, post_delay: float = 0.03) -> None:
     for index in range(clicks):
         inp = Input()
         inp.type = INPUT_MOUSE
@@ -152,17 +152,26 @@ def _do_click(clicks: int = 1, interval: float = 0.2) -> None:
         if index < clicks - 1:
             time.sleep(interval)
 
-    time.sleep(0.03)
+    if post_delay > 0:
+        time.sleep(post_delay)
 
 
-def click(x: int, y: int, clicks: int = 1, interval: float = 0.2) -> None:
+def click(
+    x: int,
+    y: int,
+    clicks: int = 1,
+    interval: float = 0.2,
+    move_delay: float = 0.05,
+    post_delay: float = 0.03,
+) -> None:
     _check_killswitch()
     if _should_skip_input(f"click ({x}, {y})"):
         return
 
     move_to(x, y)
-    time.sleep(0.05)
-    _do_click(clicks=clicks, interval=interval)
+    if move_delay > 0:
+        time.sleep(move_delay)
+    _do_click(clicks=clicks, interval=interval, post_delay=post_delay)
 
 
 def drag(from_x: int, from_y: int, to_x: int, to_y: int, duration: float = 0.3) -> None:
@@ -199,7 +208,12 @@ def drag(from_x: int, from_y: int, to_x: int, to_y: int, duration: float = 0.3) 
     time.sleep(0.1)
 
 
-def press_key(key: str) -> None:
+def press_key(
+    key: str,
+    pre_delay: float = 0.05,
+    hold_delay: float = 0.05,
+    post_delay: float = 0.1,
+) -> None:
     _check_killswitch()
     vk_map = {
         "d": 0x44,
@@ -222,14 +236,16 @@ def press_key(key: str) -> None:
     if _should_skip_input(f"press_key {key.lower()}"):
         return
 
-    time.sleep(0.05)
+    if pre_delay > 0:
+        time.sleep(pre_delay)
 
     inp = Input()
     inp.type = INPUT_KEYBOARD
     inp.union.ki = KeybdInput()
     inp.union.ki.wVk = vk
     _send_input(inp)
-    time.sleep(0.05)
+    if hold_delay > 0:
+        time.sleep(hold_delay)
 
     inp = Input()
     inp.type = INPUT_KEYBOARD
@@ -237,7 +253,8 @@ def press_key(key: str) -> None:
     inp.union.ki.wVk = vk
     inp.union.ki.dwFlags = KEYEVENTF_KEYUP
     _send_input(inp)
-    time.sleep(0.1)
+    if post_delay > 0:
+        time.sleep(post_delay)
 
 
 def buy_xp() -> None:
@@ -245,7 +262,7 @@ def buy_xp() -> None:
 
 
 def refresh_shop() -> None:
-    press_key("d")
+    press_key("d", pre_delay=0.01, hold_delay=0.015, post_delay=0.02)
 
 
 __all__ = [

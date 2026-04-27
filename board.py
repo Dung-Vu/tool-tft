@@ -348,6 +348,20 @@ def get_scale_factor(current_res: tuple[int, int] | None = None) -> float:
     return scale
 
 
+def get_uncalibrated_resolution_warning(current_res: tuple[int, int] | None = None) -> str | None:
+    """Return a runtime warning when fixed 1920x1080 coordinates may be unsafe."""
+    if current_res is None:
+        current_res = get_screen_resolution()
+
+    if has_calibration() or tuple(current_res) == BASE_RESOLUTION:
+        return None
+
+    return (
+        f"Screen is {current_res[0]}x{current_res[1]} with no calibration.json. "
+        "Runtime keeps 1920x1080 coordinates; use 1920x1080 borderless or add calibration before live input."
+    )
+
+
 def scale_coordinate(x: int, y: int, scale: float | None = None) -> tuple[int, int]:
     """Scale a coordinate from base resolution to current resolution.
 
@@ -435,6 +449,7 @@ __all__ = [
     "get_bench_slot_center",
     "get_screen_resolution",
     "get_scale_factor",
+    "get_uncalibrated_resolution_warning",
     "scale_coordinate",
     "scale_region",
     "get_resolution_config",

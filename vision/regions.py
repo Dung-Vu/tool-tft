@@ -33,20 +33,7 @@ def get_bench_region() -> dict:
     }
 
 
-def get_item_bench_region() -> dict:
-    """Get MSS-compatible region dict for the item bench area."""
-    first_slot = brd.ITEM_BENCH_SLOTS[0]
-    last_slot = brd.ITEM_BENCH_SLOTS[-1]
-    return {
-        "top": first_slot[1] - 35,
-        "left": first_slot[0] - 35,
-        "width": (last_slot[0] - first_slot[0]) + 70,
-        "height": 70,
-    }
-
-
 __all__ = [
     "get_shop_region",
     "get_bench_region",
-    "get_item_bench_region",
 ]
